@@ -19,9 +19,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import coil.load
+import com.pictotop.data.fetcher.MediaStoreThumbnailFetcher
 import coil.request.ImageRequest
 import coil.size.Precision
 import coil.size.Scale
@@ -54,16 +56,6 @@ fun MemePhotoGrid(
         )
     }
 
-    adapter.updateData(
-        entries = gridEntries,
-        checkedItemUris = checkedItemUris,
-        isMultiSelect = isMultiSelectMode,
-        thumbSize = thumbnailSize,
-        primaryColor = primaryColorArgb,
-        onClick = onClick,
-        onLongClick = onLongClick
-    )
-
     AndroidView(
         factory = { ctx ->
             RecyclerView(ctx).apply {
@@ -91,6 +83,16 @@ fun MemePhotoGrid(
             }
         },
         update = { recyclerView ->
+            val currentAdapter = recyclerView.adapter as? MemeGridAdapter ?: adapter
+            currentAdapter.updateData(
+                entries = gridEntries,
+                checkedItemUris = checkedItemUris,
+                isMultiSelect = isMultiSelectMode,
+                thumbSize = thumbnailSize,
+                primaryColor = primaryColorArgb,
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
             val layoutManager = recyclerView.layoutManager as? GridLayoutManager
             if (layoutManager != null) {
                 val displayWidth = recyclerView.resources.displayMetrics.widthPixels
@@ -125,6 +127,53 @@ private class MemeGridAdapter(
         onClick: (ImageItem) -> Unit,
         onLongClick: (ImageItem) -> Unit
     ) {
+        if (this.entries == entries &&
+            this.checkedUris == checkedItemUris &&
+            this.isMultiSelect == isMultiSelect &&
+            this.thumbnailSize == thumbSize &&
+            this.primaryColorArgb == primaryColor
+        ) {
+            this.onClick = onClick
+            this.onLongClick = onLongClick
+            return
+        }
+
+        val oldEntries = this.entries
+        val oldChecked = this.checkedUris
+        val oldMultiSelect = this.isMultiSelect
+        val oldSize = this.thumbnailSize
+        val oldColor = this.primaryColorArgb
+
+        val diffResult = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+            override fun getOldListSize(): Int = oldEntries.size
+            override fun getNewListSize(): Int = entries.size
+
+            override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                val old = oldEntries[oldItemPosition]
+                val new = entries[newItemPosition]
+                return when {
+                    old is GridEntry.Photo && new is GridEntry.Photo -> old.item.uri == new.item.uri
+                    old is GridEntry.Header && new is GridEntry.Header -> old.id == new.id
+                    else -> false
+                }
+            }
+
+            override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                val old = oldEntries[oldItemPosition]
+                val new = entries[newItemPosition]
+                if (old != new) return false
+                if (old is GridEntry.Photo && new is GridEntry.Photo) {
+                    val oldIsChecked = oldChecked.contains(old.item.uri)
+                    val newIsChecked = checkedItemUris.contains(new.item.uri)
+                    if (oldIsChecked != newIsChecked) return false
+                    if (oldMultiSelect != isMultiSelect) return false
+                    if (oldSize != thumbSize) return false
+                    if (oldColor != primaryColor) return false
+                }
+                return true
+            }
+        })
+
         this.entries = entries
         this.checkedUris = checkedItemUris
         this.isMultiSelect = isMultiSelect
@@ -132,7 +181,7 @@ private class MemeGridAdapter(
         this.primaryColorArgb = primaryColor
         this.onClick = onClick
         this.onLongClick = onLongClick
-        notifyDataSetChanged()
+        diffResult.dispatchUpdatesTo(this)
     }
 
     override fun getItemCount(): Int = entries.size
@@ -281,6 +330,7 @@ private class MemeGridAdapter(
             val ctx = container.context
 
             imageView.load(item.uri) {
+                setParameter(MediaStoreThumbnailFetcher.PARAM_IS_THUMBNAIL, true)
                 memoryCacheKey("${item.uriString}_$thumbnailSize")
                 diskCacheKey("${item.uriString}_$thumbnailSize")
                 size(thumbnailSize)

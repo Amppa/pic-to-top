@@ -2,6 +2,7 @@ package com.pictotop.ui.home
 
 import android.app.Application
 import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.pictotop.data.BumpResult
@@ -9,6 +10,8 @@ import com.pictotop.data.MediaRepository
 import com.pictotop.data.SettingsRepository
 import com.pictotop.domain.model.AlbumSettings
 import com.pictotop.domain.model.ImageItem
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -59,6 +62,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
+    private var loadAlbumJob: Job? = null
+
     init {
         viewModelScope.launch {
             settings.collect { currentSettings ->
@@ -68,19 +73,26 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadAlbumImages(albumName: String = settings.value.albumName, showFeedback: Boolean = false) {
-        viewModelScope.launch {
-            val items = mediaRepository.loadAlbumImages(albumName)
-            val refreshedAt = System.currentTimeMillis()
-            val entries = buildGridEntries(items, refreshedAt)
-            _uiState.update {
-                it.copy(
-                    albumItems = items,
-                    gridEntries = entries,
-                    checkedItemUris = emptySet(),
-                    isMultiSelectMode = false,
-                    lastRefreshedAt = refreshedAt,
-                    statusMessage = if (showFeedback) "相簿已更新" else it.statusMessage
-                )
+        loadAlbumJob?.cancel()
+        loadAlbumJob = viewModelScope.launch {
+            try {
+                val items = mediaRepository.loadAlbumImages(albumName)
+                val refreshedAt = System.currentTimeMillis()
+                val entries = buildGridEntries(items, refreshedAt)
+                _uiState.update {
+                    it.copy(
+                        albumItems = items,
+                        gridEntries = entries,
+                        checkedItemUris = emptySet(),
+                        isMultiSelectMode = false,
+                        lastRefreshedAt = refreshedAt,
+                        statusMessage = if (showFeedback) "相簿已更新" else it.statusMessage
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("HomeViewModel", "Failed to load album images", e)
             }
         }
     }
@@ -207,6 +219,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             val updatedAccumulated = collision.accumulatedItemsToBump
             if (newUri != null) {
                 _uiState.update { it.copy(statusMessage = "已將相簿內既有檔案覆蓋取代") }
+            } else {
+                _uiState.update { it.copy(statusMessage = "取代失敗：無法刪除相簿內既有檔案") }
             }
             processIncomingUris(
                 urisToProcess = collision.remainingUris,

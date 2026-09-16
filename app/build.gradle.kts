@@ -65,6 +65,7 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.recyclerview)
     implementation(libs.coil.compose)
+    implementation(libs.coil.gif)
 
     debugImplementation(libs.androidx.ui.tooling)
 }

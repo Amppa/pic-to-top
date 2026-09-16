@@ -11,6 +11,7 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.util.Log
 import androidx.exifinterface.media.ExifInterface
 import com.pictotop.domain.model.AlbumSettings
 import com.pictotop.domain.model.ImageItem
@@ -22,7 +23,11 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private const val TAG = "MediaRepository"
+
 class MediaRepository(private val context: Context) {
+
+    private fun sanitizeUri(uri: Uri): String = "uri#${uri.hashCode().toUInt().toString(16)}"
 
     private val contentResolver: ContentResolver get() = context.contentResolver
 
@@ -188,11 +193,13 @@ class MediaRepository(private val context: Context) {
                         settings = settings
                     )
                     if (newUri != null) {
-                        bumpedUris.add(newUri)
                         val deleted = deleteSelfOwnedUri(item.uri)
                         if (deleted) {
                             selfDeletedUris.add(item.uri)
+                            bumpedUris.add(newUri)
                         } else {
+                            val rolledBack = deleteSelfOwnedUri(newUri)
+                            Log.w(TAG, "bumpImages: Failed to delete old item (${sanitizeUri(item.uri)}). Rollback new item (${sanitizeUri(newUri)}) success: $rolledBack")
                             internalFailedDeleteUris.add(item.uri)
                         }
                     }
@@ -568,7 +575,12 @@ class MediaRepository(private val context: Context) {
                 settings = settings
             )
             if (newUri != null) {
-                deleteSelfOwnedUri(uri)
+                val deleted = deleteSelfOwnedUri(uri)
+                if (!deleted) {
+                    val rolledBack = deleteSelfOwnedUri(newUri)
+                    Log.w(TAG, "renameImage: Failed to delete old item (${sanitizeUri(uri)}). Rollback new item (${sanitizeUri(newUri)}) success: $rolledBack")
+                    return@withContext false
+                }
                 return@withContext true
             }
         }
@@ -620,7 +632,12 @@ class MediaRepository(private val context: Context) {
         )
 
         if (newUri != null) {
-            deleteSelfOwnedUri(existingUri)
+            val deleted = deleteSelfOwnedUri(existingUri)
+            if (!deleted) {
+                val rolledBack = deleteSelfOwnedUri(newUri)
+                Log.w(TAG, "replaceExistingImageInAlbum: Failed to delete existing item (${sanitizeUri(existingUri)}). Rollback new item (${sanitizeUri(newUri)}) success: $rolledBack")
+                return@withContext null
+            }
         }
         newUri
     }

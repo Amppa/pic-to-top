@@ -33,7 +33,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.pictotop.data.fetcher.MediaStoreThumbnailFetcher
 import com.pictotop.domain.model.ImageItem
 import com.pictotop.ui.theme.DarkSurfaceVariant
 import com.pictotop.util.FormatUtils
@@ -169,7 +172,10 @@ private fun ComparisonCard(
 
             // Thumbnail
             AsyncImage(
-                model = imageModel,
+                model = ImageRequest.Builder(LocalContext.current)
+                    .data(imageModel)
+                    .setParameter(MediaStoreThumbnailFetcher.PARAM_IS_THUMBNAIL, true)
+                    .build(),
                 contentDescription = displayName,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier

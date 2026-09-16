@@ -60,9 +60,14 @@ class MediaStoreThumbnailFetcher(
         }
     }
 
+    companion object {
+        const val PARAM_IS_THUMBNAIL = "is_thumbnail"
+    }
+
     class Factory(private val context: Context) : Fetcher.Factory<Uri> {
         override fun create(data: Uri, options: Options, imageLoader: ImageLoader): Fetcher? {
-            if (data.scheme == ContentResolver.SCHEME_CONTENT) {
+            val isThumbnail = options.parameters.value(PARAM_IS_THUMBNAIL) as? Boolean ?: false
+            if (isThumbnail && data.scheme == ContentResolver.SCHEME_CONTENT) {
                 return MediaStoreThumbnailFetcher(context, data, options)
             }
             return null
