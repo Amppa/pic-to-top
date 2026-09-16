@@ -296,32 +296,28 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             // Refresh album view immediately so the newly bumped image is at the top
             loadAlbumImages(currentSettings.albumName)
 
-            // Handle fallback delete failures for Directory A items via system delete request (only if silentRename is false)
-            val internalPendingUris = if (!currentSettings.silentRename) {
-                result.internalFailedDeleteUris.mapNotNull { mediaRepository.toMediaStoreUri(it) }
-            } else {
-                emptyList()
-            }
-
             // Ask for confirmation only when external images are bumped
             if (result.externalUrisToAsk.isNotEmpty()) {
+                val statusMsg = when {
+                    result.rollbackFailures.isNotEmpty() -> "已置頂 ${result.bumpedUris.size} 張照片，但有部分檔案復原失敗"
+                    result.failedBumpCount > 0 -> "已置頂 ${result.bumpedUris.size} 張照片（${result.failedBumpCount} 張失敗）"
+                    else -> "已將 ${result.bumpedUris.size} 張照片置頂"
+                }
                 _uiState.update {
                     it.copy(
                         isProcessing = false,
                         isMultiSelectMode = false,
                         checkedItemUris = emptySet(),
-                        statusMessage = "已將 ${result.bumpedUris.size} 張照片置頂",
-                        externalUrisToAskDelete = result.externalUrisToAsk,
-                        systemDeletePendingUris = internalPendingUris.ifEmpty { null }
+                        statusMessage = statusMsg,
+                        externalUrisToAskDelete = result.externalUrisToAsk
                     )
                 }
             } else {
-                if (internalPendingUris.isNotEmpty()) {
-                    _uiState.update {
-                        it.copy(systemDeletePendingUris = internalPendingUris)
-                    }
-                }
-                finishBumpCycle(result.bumpedUris.size)
+                finishBumpCycle(
+                    bumpedCount = result.bumpedUris.size,
+                    failedCount = result.failedBumpCount,
+                    rollbackFailuresCount = result.rollbackFailures.size
+                )
             }
         }
     }
@@ -508,13 +504,19 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun finishBumpCycle(bumpedCount: Int) {
+    private fun finishBumpCycle(bumpedCount: Int, failedCount: Int = 0, rollbackFailuresCount: Int = 0) {
+        val message = when {
+            rollbackFailuresCount > 0 -> "置頂失敗：無法刪除舊檔且暫存復原失敗"
+            bumpedCount == 0 && failedCount > 0 -> "置頂失敗：舊照片受系統保護無法替換"
+            failedCount > 0 -> "已成功置頂 $bumpedCount 張照片（$failedCount 張受系統保護跳過）"
+            else -> "已成功置頂 $bumpedCount 張照片"
+        }
         _uiState.update {
             it.copy(
                 isProcessing = false,
                 isMultiSelectMode = false,
                 checkedItemUris = emptySet(),
-                statusMessage = "已成功置頂 $bumpedCount 張照片"
+                statusMessage = message
             )
         }
     }

@@ -163,7 +163,8 @@ class MediaRepository(private val context: Context) {
         val bumpedUris = mutableListOf<Uri>()
         val selfDeletedUris = mutableListOf<Uri>()
         val externalUrisToAsk = mutableListOf<Uri>()
-        val internalFailedDeleteUris = mutableListOf<Uri>()
+        val rollbackFailures = mutableListOf<Uri>()
+        var failedBumpCount = 0
         val baseNowMillis = System.currentTimeMillis()
 
         items.forEachIndexed { index, item ->
@@ -199,9 +200,16 @@ class MediaRepository(private val context: Context) {
                             bumpedUris.add(newUri)
                         } else {
                             val rolledBack = deleteSelfOwnedUri(newUri)
-                            Log.w(TAG, "bumpImages: Failed to delete old item (${sanitizeUri(item.uri)}). Rollback new item (${sanitizeUri(newUri)}) success: $rolledBack")
-                            internalFailedDeleteUris.add(item.uri)
+                            if (rolledBack) {
+                                Log.w(TAG, "bumpImages: Failed to delete old item (${sanitizeUri(item.uri)}). Rollback new item succeeded.")
+                            } else {
+                                Log.e(TAG, "bumpImages: Critical: Failed to delete old item (${sanitizeUri(item.uri)}) and rollback failed for (${sanitizeUri(newUri)}).")
+                                rollbackFailures.add(newUri)
+                            }
+                            failedBumpCount++
                         }
+                    } else {
+                        failedBumpCount++
                     }
                 }
             } else {
@@ -224,7 +232,8 @@ class MediaRepository(private val context: Context) {
             bumpedUris = bumpedUris,
             selfDeletedUris = selfDeletedUris,
             externalUrisToAsk = externalUrisToAsk,
-            internalFailedDeleteUris = internalFailedDeleteUris
+            rollbackFailures = rollbackFailures,
+            failedBumpCount = failedBumpCount
         )
     }
 
@@ -714,5 +723,6 @@ data class BumpResult(
     val bumpedUris: List<Uri>,
     val selfDeletedUris: List<Uri>,
     val externalUrisToAsk: List<Uri>,
-    val internalFailedDeleteUris: List<Uri> = emptyList()
+    val rollbackFailures: List<Uri> = emptyList(),
+    val failedBumpCount: Int = 0
 )
