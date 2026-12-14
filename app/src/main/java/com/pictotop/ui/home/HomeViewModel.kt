@@ -44,6 +44,7 @@ data class HomeUiState(
     val systemDeletePendingUris: List<Uri>? = null,
     val systemWritePendingUris: List<Uri>? = null,
     val pendingRenameAction: Pair<Uri, String>? = null,
+    val pendingBumpItems: List<ImageItem>? = null,
     val pendingCollision: DuplicateCollisionInfo? = null,
     val lastRefreshedAt: Long = System.currentTimeMillis()
 )
@@ -287,7 +288,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun bumpItemsInternal(items: List<ImageItem>) {
+    private fun bumpItemsInternal(
+        items: List<ImageItem>,
+        allowWritePermissionPrompt: Boolean = true
+    ) {
         viewModelScope.launch {
             _uiState.update { it.copy(isProcessing = true, statusMessage = null) }
             val currentSettings = settings.first()
@@ -296,11 +300,33 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             // Refresh album view immediately so the newly bumped image is at the top
             loadAlbumImages(currentSettings.albumName)
 
+            if (allowWritePermissionPrompt && result.writePermissionRequiredUris.isNotEmpty()) {
+                val itemsNeedingWrite = items.filter { it.uri in result.writePermissionRequiredUris }
+                val mediaStoreUris = result.writePermissionRequiredUris
+                    .mapNotNull { mediaRepository.toMediaStoreUri(it) }
+                    .distinct()
+                if (mediaStoreUris.isNotEmpty() && itemsNeedingWrite.isNotEmpty()) {
+                    _uiState.update {
+                        it.copy(
+                            isProcessing = false,
+                            isMultiSelectMode = false,
+                            checkedItemUris = emptySet(),
+                            systemWritePendingUris = mediaStoreUris,
+                            pendingBumpItems = itemsNeedingWrite,
+                            externalUrisToAskDelete = result.externalUrisToAsk.ifEmpty { null }
+                        )
+                    }
+                    return@launch
+                }
+            }
+
+            val totalFailedCount = result.failedBumpCount + result.writePermissionRequiredUris.size
+
             // Ask for confirmation only when external images are bumped
             if (result.externalUrisToAsk.isNotEmpty()) {
                 val statusMsg = when {
                     result.rollbackFailures.isNotEmpty() -> "已置頂 ${result.bumpedUris.size} 張照片，但有部分檔案復原失敗"
-                    result.failedBumpCount > 0 -> "已置頂 ${result.bumpedUris.size} 張照片（${result.failedBumpCount} 張失敗）"
+                    totalFailedCount > 0 -> "已置頂 ${result.bumpedUris.size} 張照片（$totalFailedCount 張失敗）"
                     else -> "已將 ${result.bumpedUris.size} 張照片置頂"
                 }
                 _uiState.update {
@@ -315,7 +341,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 finishBumpCycle(
                     bumpedCount = result.bumpedUris.size,
-                    failedCount = result.failedBumpCount,
+                    failedCount = totalFailedCount,
                     rollbackFailuresCount = result.rollbackFailures.size
                 )
             }
@@ -465,11 +491,24 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onSystemWriteFinished(success: Boolean) {
         val pendingAction = _uiState.value.pendingRenameAction
+        val pendingBump = _uiState.value.pendingBumpItems
         _uiState.update {
             it.copy(
                 systemWritePendingUris = null,
-                pendingRenameAction = null
+                pendingRenameAction = null,
+                pendingBumpItems = null
             )
+        }
+
+        if (pendingBump != null) {
+            if (success) {
+                bumpItemsInternal(pendingBump, allowWritePermissionPrompt = false)
+            } else {
+                _uiState.update {
+                    it.copy(statusMessage = "置頂已取消：未取得修改原檔權限")
+                }
+            }
+            return
         }
 
         if (success && pendingAction != null) {

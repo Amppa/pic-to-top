@@ -164,6 +164,7 @@ class MediaRepository(private val context: Context) {
         val selfDeletedUris = mutableListOf<Uri>()
         val externalUrisToAsk = mutableListOf<Uri>()
         val rollbackFailures = mutableListOf<Uri>()
+        val writePermissionRequiredUris = mutableListOf<Uri>()
         var failedBumpCount = 0
         val baseNowMillis = System.currentTimeMillis()
 
@@ -174,42 +175,51 @@ class MediaRepository(private val context: Context) {
             if (item.isFromDirectoryA) {
                 // Option A: In-place timestamp & EXIF update for self-owned assets already in Directory A.
                 // Avoids creating duplicate files with (1) suffix (e.g. xxx (1).jpg) and avoids redundant stream copying.
-                val updatedInPlace = updateImageInPlace(
-                    uri = item.uri,
-                    displayName = item.displayName,
-                    timestampSec = timestampSec,
-                    timestampMillis = timestampMillis,
-                    settings = settings
-                )
-
-                if (updatedInPlace) {
-                    bumpedUris.add(item.uri)
-                } else {
-                    // Fallback to insertion & deletion if in-place update fails (e.g. ownership severed across reinstall)
-                    val newUri = insertImageToAlbum(
-                        sourceUri = item.uri,
+                val inPlaceOutcome = if (!settings.overrideDateAdded) {
+                    updateImageInPlace(
+                        uri = item.uri,
                         displayName = item.displayName,
                         timestampSec = timestampSec,
                         timestampMillis = timestampMillis,
                         settings = settings
                     )
-                    if (newUri != null) {
-                        val deleted = deleteSelfOwnedUri(item.uri)
-                        if (deleted) {
-                            selfDeletedUris.add(item.uri)
-                            bumpedUris.add(newUri)
-                        } else {
-                            val rolledBack = deleteSelfOwnedUri(newUri)
-                            if (rolledBack) {
-                                Log.w(TAG, "bumpImages: Failed to delete old item (${sanitizeUri(item.uri)}). Rollback new item succeeded.")
-                            } else {
-                                Log.e(TAG, "bumpImages: Critical: Failed to delete old item (${sanitizeUri(item.uri)}) and rollback failed for (${sanitizeUri(newUri)}).")
-                                rollbackFailures.add(newUri)
+                } else {
+                    InPlaceUpdateOutcome.FAILED
+                }
+
+                when (inPlaceOutcome) {
+                    InPlaceUpdateOutcome.SUCCESS -> {
+                        bumpedUris.add(item.uri)
+                    }
+                    InPlaceUpdateOutcome.PERMISSION_DENIED -> {
+                        // Defer to system write confirmation instead of creating an orphan duplicate
+                        writePermissionRequiredUris.add(item.uri)
+                    }
+                    InPlaceUpdateOutcome.FAILED -> {
+                        // Fallback to atomic temp-name copy, old-file deletion, and rename back to original name
+                        when (val replaceOutcome = copyReplaceWithOriginalName(
+                            oldUri = item.uri,
+                            sourceUri = item.uri,
+                            originalName = item.displayName,
+                            timestampSec = timestampSec,
+                            timestampMillis = timestampMillis,
+                            settings = settings
+                        )) {
+                            is ReplaceOutcome.Success -> {
+                                selfDeletedUris.add(item.uri)
+                                bumpedUris.add(replaceOutcome.newUri)
                             }
-                            failedBumpCount++
+                            is ReplaceOutcome.DeletePermissionRequired -> {
+                                writePermissionRequiredUris.add(item.uri)
+                            }
+                            is ReplaceOutcome.RollbackFailed -> {
+                                rollbackFailures.add(replaceOutcome.orphanUri)
+                                failedBumpCount++
+                            }
+                            is ReplaceOutcome.InsertFailed -> {
+                                failedBumpCount++
+                            }
                         }
-                    } else {
-                        failedBumpCount++
                     }
                 }
             } else {
@@ -224,6 +234,8 @@ class MediaRepository(private val context: Context) {
                 if (newUri != null) {
                     bumpedUris.add(newUri)
                     externalUrisToAsk.add(item.uri)
+                } else {
+                    failedBumpCount++
                 }
             }
         }
@@ -233,8 +245,70 @@ class MediaRepository(private val context: Context) {
             selfDeletedUris = selfDeletedUris,
             externalUrisToAsk = externalUrisToAsk,
             rollbackFailures = rollbackFailures,
+            writePermissionRequiredUris = writePermissionRequiredUris,
             failedBumpCount = failedBumpCount
         )
+    }
+
+    internal fun buildTempDisplayName(originalName: String, timestampMillis: Long): String {
+        val dotIdx = originalName.lastIndexOf('.')
+        val tmpSuffix = "_pictotop_tmp_$timestampMillis"
+        return if (dotIdx > 0 && dotIdx < originalName.length - 1) {
+            val baseName = originalName.substring(0, dotIdx)
+            val ext = originalName.substring(dotIdx)
+            "$baseName$tmpSuffix$ext"
+        } else {
+            "$originalName$tmpSuffix"
+        }
+    }
+
+    private fun renameDisplayNameInPlace(uri: Uri, newName: String): Boolean {
+        val targetUri = toMediaStoreUri(uri) ?: uri
+        return try {
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, newName)
+            }
+            contentResolver.update(targetUri, values, null, null) > 0
+        } catch (e: Exception) {
+            Log.w(TAG, "renameDisplayNameInPlace: Failed for ${sanitizeUri(targetUri)}", e)
+            false
+        }
+    }
+
+    private fun copyReplaceWithOriginalName(
+        oldUri: Uri,
+        sourceUri: Uri,
+        originalName: String,
+        timestampSec: Long,
+        timestampMillis: Long,
+        settings: AlbumSettings
+    ): ReplaceOutcome {
+        // Insert under a temp name first so MediaStore does not auto-suffix the new file as "name (1).ext"
+        val tmpName = buildTempDisplayName(originalName, timestampMillis)
+        val newUri = insertImageToAlbum(
+            sourceUri = sourceUri,
+            displayName = tmpName,
+            timestampSec = timestampSec,
+            timestampMillis = timestampMillis,
+            settings = settings
+        ) ?: return ReplaceOutcome.InsertFailed
+
+        val deleted = deleteSelfOwnedUri(oldUri)
+        if (!deleted) {
+            val rolledBack = deleteSelfOwnedUri(newUri)
+            return if (rolledBack) {
+                Log.w(TAG, "copyReplaceWithOriginalName: Failed to delete old item (${sanitizeUri(oldUri)}). Rollback succeeded.")
+                ReplaceOutcome.DeletePermissionRequired
+            } else {
+                Log.e(TAG, "copyReplaceWithOriginalName: Critical: Failed to delete old item (${sanitizeUri(oldUri)}) and rollback failed for (${sanitizeUri(newUri)}).")
+                ReplaceOutcome.RollbackFailed(newUri)
+            }
+        }
+
+        if (!renameDisplayNameInPlace(newUri, originalName)) {
+            Log.w(TAG, "copyReplaceWithOriginalName: Replaced old item but failed to restore original name for (${sanitizeUri(newUri)}).")
+        }
+        return ReplaceOutcome.Success(newUri)
     }
 
     private fun updateImageInPlace(
@@ -243,13 +317,11 @@ class MediaRepository(private val context: Context) {
         timestampSec: Long,
         timestampMillis: Long,
         settings: AlbumSettings
-    ): Boolean {
+    ): InPlaceUpdateOutcome {
         val targetUri = toMediaStoreUri(uri) ?: uri
         val mimeType = contentResolver.getType(targetUri) ?: inferMimeType(displayName)
+        // Exclude DATE_ADDED for in-place updates; it is read-only on Android 10+ MediaStore
         val values = ContentValues().apply {
-            if (settings.overrideDateAdded) {
-                put(MediaStore.Images.Media.DATE_ADDED, timestampSec)
-            }
             if (settings.overrideDateModified) {
                 put(MediaStore.Images.Media.DATE_MODIFIED, timestampSec)
             }
@@ -258,6 +330,8 @@ class MediaRepository(private val context: Context) {
             }
         }
 
+        var permissionDenied = false
+
         // 1. Try MediaStore contentResolver update
         try {
             val rows = contentResolver.update(targetUri, values, null, null)
@@ -265,9 +339,14 @@ class MediaRepository(private val context: Context) {
                 if (settings.overrideExif && isExifEligible(mimeType, displayName)) {
                     tryUpdateExif(targetUri, timestampMillis)
                 }
-                return true
+                return InPlaceUpdateOutcome.SUCCESS
             }
-        } catch (_: Exception) {}
+        } catch (e: SecurityException) {
+            permissionDenied = true
+            Log.w(TAG, "updateImageInPlace: SecurityException for ${sanitizeUri(targetUri)}", e)
+        } catch (e: Exception) {
+            Log.w(TAG, "updateImageInPlace: MediaStore update failed for ${sanitizeUri(targetUri)}", e)
+        }
 
         // 2. Fallback to direct File API timestamp modification (for legacy storage / reinstalled app files)
         try {
@@ -277,17 +356,23 @@ class MediaRepository(private val context: Context) {
                 if (file.exists() && file.canWrite()) {
                     val touched = file.setLastModified(timestampMillis)
                     if (touched) {
-                        try { contentResolver.update(targetUri, values, null, null) } catch (_: Exception) {}
+                        try {
+                            contentResolver.update(targetUri, values, null, null)
+                        } catch (e: Exception) {
+                            Log.w(TAG, "updateImageInPlace: MediaStore refresh after touch failed for ${sanitizeUri(targetUri)}", e)
+                        }
                         if (settings.overrideExif && isExifEligible(mimeType, displayName)) {
                             tryUpdateExif(targetUri, timestampMillis)
                         }
-                        return true
+                        return InPlaceUpdateOutcome.SUCCESS
                     }
                 }
             }
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            Log.w(TAG, "updateImageInPlace: File fallback failed for ${sanitizeUri(targetUri)}", e)
+        }
 
-        return false
+        return if (permissionDenied) InPlaceUpdateOutcome.PERMISSION_DENIED else InPlaceUpdateOutcome.FAILED
     }
 
     private fun insertImageToAlbum(
@@ -372,24 +457,34 @@ class MediaRepository(private val context: Context) {
     fun deleteSelfOwnedUri(uri: Uri): Boolean {
         val targetUri = toMediaStoreUri(uri) ?: uri
 
-        // 1. Try direct File API deletion first (silent, no OS consent popup)
+        // 1. Try MediaStore ContentResolver delete first so file and DB row are removed atomically
+        try {
+            if (contentResolver.delete(targetUri, null, null) > 0) {
+                return true
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "deleteSelfOwnedUri: MediaStore delete failed for ${sanitizeUri(targetUri)}", e)
+        }
+
+        // 2. Fallback to direct File API deletion (legacy storage / stale MediaStore rows)
         try {
             val filePath: String? = queryFilePath(targetUri)
             if (!filePath.isNullOrBlank()) {
                 val file = File(filePath)
                 if (file.exists() && file.delete()) {
-                    try { contentResolver.delete(targetUri, null, null) } catch (_: Exception) {}
+                    try {
+                        contentResolver.delete(targetUri, null, null)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "deleteSelfOwnedUri: MediaStore cleanup after file delete failed for ${sanitizeUri(targetUri)}", e)
+                    }
                     return true
                 }
             }
-        } catch (_: Exception) {}
-
-        // 2. Try MediaStore ContentResolver delete
-        return try {
-            contentResolver.delete(targetUri, null, null) > 0
-        } catch (_: Exception) {
-            false
+        } catch (e: Exception) {
+            Log.w(TAG, "deleteSelfOwnedUri: File delete fallback failed for ${sanitizeUri(targetUri)}", e)
         }
+
+        return false
     }
 
     /**
@@ -632,23 +727,15 @@ class MediaRepository(private val context: Context) {
         val timestampSec = System.currentTimeMillis() / 1000
         val timestampMillis = timestampSec * 1000
 
-        val newUri = insertImageToAlbum(
+        val outcome = copyReplaceWithOriginalName(
+            oldUri = existingUri,
             sourceUri = newSourceUri,
-            displayName = displayName,
+            originalName = displayName,
             timestampSec = timestampSec,
             timestampMillis = timestampMillis,
             settings = settings
         )
-
-        if (newUri != null) {
-            val deleted = deleteSelfOwnedUri(existingUri)
-            if (!deleted) {
-                val rolledBack = deleteSelfOwnedUri(newUri)
-                Log.w(TAG, "replaceExistingImageInAlbum: Failed to delete existing item (${sanitizeUri(existingUri)}). Rollback new item (${sanitizeUri(newUri)}) success: $rolledBack")
-                return@withContext null
-            }
-        }
-        newUri
+        (outcome as? ReplaceOutcome.Success)?.newUri
     }
 
     private fun queryFileSize(uri: Uri): Long {
@@ -719,10 +806,24 @@ class MediaRepository(private val context: Context) {
     }
 }
 
+private enum class InPlaceUpdateOutcome {
+    SUCCESS,
+    PERMISSION_DENIED,
+    FAILED
+}
+
+private sealed class ReplaceOutcome {
+    data class Success(val newUri: Uri) : ReplaceOutcome()
+    object DeletePermissionRequired : ReplaceOutcome()
+    data class RollbackFailed(val orphanUri: Uri) : ReplaceOutcome()
+    object InsertFailed : ReplaceOutcome()
+}
+
 data class BumpResult(
     val bumpedUris: List<Uri>,
     val selfDeletedUris: List<Uri>,
     val externalUrisToAsk: List<Uri>,
     val rollbackFailures: List<Uri> = emptyList(),
+    val writePermissionRequiredUris: List<Uri> = emptyList(),
     val failedBumpCount: Int = 0
 )
