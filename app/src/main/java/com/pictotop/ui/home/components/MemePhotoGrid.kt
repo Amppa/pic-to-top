@@ -318,6 +318,30 @@ private class MemeGridAdapter(
         private val borderOverlay: View = container.findViewById(R.id.tile_border)
         private val badgeView: TextView = container.findViewById(R.id.tile_badge)
 
+        private val borderStrokePx: Int = dpToPx(container.context, 3)
+        private val badgeStrokePx: Int = dpToPx(container.context, 1)
+        private var cachedPrimaryColor: Int? = null
+
+        private val borderDrawable = GradientDrawable().apply {
+            setColor(AndroidColor.TRANSPARENT)
+        }
+        private val checkedBadgeDrawable = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+        }
+        private val uncheckedBadgeDrawable = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(UNCHECKED_BADGE_FILL_COLOR)
+            setStroke(badgeStrokePx, UNCHECKED_BADGE_STROKE_COLOR)
+        }
+
+        private fun ensurePrimaryColorDrawables(primaryColorArgb: Int) {
+            if (cachedPrimaryColor == primaryColorArgb) return
+            cachedPrimaryColor = primaryColorArgb
+            borderDrawable.setStroke(borderStrokePx, primaryColorArgb)
+            checkedBadgeDrawable.setColor(primaryColorArgb)
+            checkedBadgeDrawable.setStroke(badgeStrokePx, primaryColorArgb)
+        }
+
         fun bind(
             item: ImageItem,
             isChecked: Boolean,
@@ -327,8 +351,6 @@ private class MemeGridAdapter(
             onClick: (ImageItem) -> Unit,
             onLongClick: (ImageItem) -> Unit
         ) {
-            val ctx = container.context
-
             imageView.load(item.uri) {
                 setParameter(MediaStoreThumbnailFetcher.PARAM_IS_THUMBNAIL, true)
                 memoryCacheKey("${item.uriString}_$thumbnailSize")
@@ -340,30 +362,29 @@ private class MemeGridAdapter(
             }
 
             if (isChecked) {
+                ensurePrimaryColorDrawables(primaryColorArgb)
                 borderOverlay.visibility = View.VISIBLE
-                val borderDrawable = GradientDrawable().apply {
-                    setStroke(dpToPx(ctx, 3), primaryColorArgb)
-                    setColor(AndroidColor.TRANSPARENT)
+                if (borderOverlay.background !== borderDrawable) {
+                    borderOverlay.background = borderDrawable
                 }
-                borderOverlay.background = borderDrawable
             } else {
                 borderOverlay.visibility = View.GONE
             }
 
             if (isMultiSelect || isChecked) {
                 badgeView.visibility = View.VISIBLE
-                val badgeDrawable = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    if (isChecked) {
-                        setColor(primaryColorArgb)
-                        setStroke(dpToPx(ctx, 1), primaryColorArgb)
-                    } else {
-                        setColor(AndroidColor.parseColor("#202020"))
-                        setStroke(dpToPx(ctx, 1), AndroidColor.parseColor("#666666"))
+                if (isChecked) {
+                    ensurePrimaryColorDrawables(primaryColorArgb)
+                    if (badgeView.background !== checkedBadgeDrawable) {
+                        badgeView.background = checkedBadgeDrawable
                     }
+                    badgeView.text = "✓"
+                } else {
+                    if (badgeView.background !== uncheckedBadgeDrawable) {
+                        badgeView.background = uncheckedBadgeDrawable
+                    }
+                    badgeView.text = ""
                 }
-                badgeView.background = badgeDrawable
-                badgeView.text = if (isChecked) "✓" else ""
             } else {
                 badgeView.visibility = View.GONE
             }
@@ -373,6 +394,11 @@ private class MemeGridAdapter(
                 onLongClick(item)
                 true
             }
+        }
+
+        private companion object {
+            val UNCHECKED_BADGE_FILL_COLOR: Int = AndroidColor.parseColor("#202020")
+            val UNCHECKED_BADGE_STROKE_COLOR: Int = AndroidColor.parseColor("#666666")
         }
     }
 }
