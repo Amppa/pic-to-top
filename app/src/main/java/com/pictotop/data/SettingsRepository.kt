@@ -5,7 +5,6 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.pictotop.domain.model.AlbumSettings
@@ -23,7 +22,6 @@ class SettingsRepository(private val context: Context) {
         val OVERRIDE_EXIF = booleanPreferencesKey("override_exif")
         val ALBUM_NAME = stringPreferencesKey("album_name")
         val SILENT_RENAME = booleanPreferencesKey("silent_rename")
-        val THUMBNAIL_SIZE = intPreferencesKey("thumbnail_size")
     }
 
     val settingsFlow: Flow<AlbumSettings> = context.dataStore.data.map { preferences ->
@@ -33,7 +31,6 @@ class SettingsRepository(private val context: Context) {
         val overrideExif = preferences[PreferencesKeys.OVERRIDE_EXIF] ?: false
         val albumName = preferences[PreferencesKeys.ALBUM_NAME] ?: "PicToTop"
         val silentRename = preferences[PreferencesKeys.SILENT_RENAME] ?: true
-        val thumbnailSize = preferences[PreferencesKeys.THUMBNAIL_SIZE] ?: 360
 
         AlbumSettings(
             overrideDateAdded = overrideDateAdded,
@@ -41,8 +38,7 @@ class SettingsRepository(private val context: Context) {
             overrideDateTaken = overrideDateTaken,
             overrideExif = overrideExif,
             albumName = albumName,
-            silentRename = silentRename,
-            thumbnailSize = thumbnailSize
+            silentRename = silentRename
         )
     }
 

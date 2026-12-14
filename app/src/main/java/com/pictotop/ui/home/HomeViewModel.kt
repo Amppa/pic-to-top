@@ -1,6 +1,7 @@
 package com.pictotop.ui.home
 
 import android.app.Application
+import android.app.PendingIntent
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
@@ -542,6 +543,12 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    fun buildDeleteIntentSender(uris: List<Uri>): PendingIntent? =
+        mediaRepository.buildDeleteIntentSender(uris)
+
+    fun buildWriteIntentSender(uris: List<Uri>): PendingIntent? =
+        mediaRepository.buildWriteIntentSender(uris)
 
     private fun finishBumpCycle(bumpedCount: Int, failedCount: Int = 0, rollbackFailuresCount: Int = 0) {
         val message = when {

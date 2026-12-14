@@ -25,7 +25,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import com.pictotop.data.MediaRepository
 import com.pictotop.ui.home.HomeScreen
 import com.pictotop.ui.home.HomeViewModel
 import com.pictotop.ui.settings.SettingsScreen
@@ -41,7 +40,6 @@ class MainActivity : ComponentActivity() {
 
     private val homeViewModel: HomeViewModel by viewModels()
     private val settingsViewModel: SettingsViewModel by viewModels()
-    private val mediaRepository by lazy { MediaRepository(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,8 +52,7 @@ class MainActivity : ComponentActivity() {
                 ) {
                     PicToTopAppContent(
                         homeViewModel = homeViewModel,
-                        settingsViewModel = settingsViewModel,
-                        mediaRepository = mediaRepository
+                        settingsViewModel = settingsViewModel
                     )
                 }
             }
@@ -66,8 +63,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun PicToTopAppContent(
     homeViewModel: HomeViewModel,
-    settingsViewModel: SettingsViewModel,
-    mediaRepository: MediaRepository
+    settingsViewModel: SettingsViewModel
 ) {
     var currentScreen by remember { mutableStateOf(Screen.HOME) }
     val homeUiState by homeViewModel.uiState.collectAsState()
@@ -92,7 +88,7 @@ fun PicToTopAppContent(
         val pendingUris = homeUiState.systemDeletePendingUris
         if (!pendingUris.isNullOrEmpty()) {
             try {
-                val pendingIntent = mediaRepository.buildDeleteIntentSender(pendingUris)
+                val pendingIntent = homeViewModel.buildDeleteIntentSender(pendingUris)
                 if (pendingIntent != null) {
                     val request = IntentSenderRequest.Builder(pendingIntent.intentSender).build()
                     deleteLauncher.launch(request)
@@ -109,7 +105,7 @@ fun PicToTopAppContent(
         val pendingUris = homeUiState.systemWritePendingUris
         if (!pendingUris.isNullOrEmpty()) {
             try {
-                val pendingIntent = mediaRepository.buildWriteIntentSender(pendingUris)
+                val pendingIntent = homeViewModel.buildWriteIntentSender(pendingUris)
                 if (pendingIntent != null) {
                     val request = IntentSenderRequest.Builder(pendingIntent.intentSender).build()
                     writeLauncher.launch(request)
