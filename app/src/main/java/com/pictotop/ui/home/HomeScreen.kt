@@ -46,6 +46,7 @@ import com.pictotop.ui.home.components.HomeTopBar
 import com.pictotop.ui.home.components.ImagePreviewDialog
 import com.pictotop.ui.home.components.MediaPermissionState
 import com.pictotop.ui.home.components.MemePhotoGrid
+import com.pictotop.ui.home.components.OnboardingDialog
 import com.pictotop.ui.home.components.RenameDialog
 import kotlinx.coroutines.delay
 
@@ -292,6 +293,13 @@ fun HomeScreen(
                     onKeepBoth = { viewModel.resolveCollisionKeepBoth() },
                     onReplace = { viewModel.resolveCollisionReplace() },
                     onSkip = { viewModel.resolveCollisionSkip() }
+                )
+            }
+
+            // Dialog: First-launch onboarding guide
+            if (uiState.showOnboarding) {
+                OnboardingDialog(
+                    onDismiss = { viewModel.dismissOnboarding() }
                 )
             }
         }

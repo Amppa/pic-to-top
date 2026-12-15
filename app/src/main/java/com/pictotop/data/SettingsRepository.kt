@@ -24,6 +24,7 @@ class SettingsRepository(private val context: Context) {
         val ALBUM_NAME = stringPreferencesKey("album_name")
         val ALBUM_PATH = stringPreferencesKey("album_path")
         val SILENT_RENAME = booleanPreferencesKey("silent_rename")
+        val HAS_SEEN_ONBOARDING = booleanPreferencesKey("has_seen_onboarding")
     }
 
     val settingsFlow: Flow<AlbumSettings> = context.dataStore.data.map { preferences ->
@@ -35,6 +36,7 @@ class SettingsRepository(private val context: Context) {
         val albumPath = AlbumPathUtils.normalizeSupportedPath(storedPath)
             ?: AlbumPathUtils.migrateLegacyAlbumName(preferences[PreferencesKeys.ALBUM_NAME])
         val silentRename = preferences[PreferencesKeys.SILENT_RENAME] ?: true
+        val hasSeenOnboarding = preferences[PreferencesKeys.HAS_SEEN_ONBOARDING] ?: false
 
         AlbumSettings(
             overrideDateAdded = overrideDateAdded,
@@ -42,7 +44,8 @@ class SettingsRepository(private val context: Context) {
             overrideDateTaken = overrideDateTaken,
             overrideExif = overrideExif,
             albumPath = albumPath,
-            silentRename = silentRename
+            silentRename = silentRename,
+            hasSeenOnboarding = hasSeenOnboarding
         )
     }
 
@@ -81,6 +84,12 @@ class SettingsRepository(private val context: Context) {
     suspend fun updateSilentRename(enabled: Boolean) {
         context.dataStore.edit { preferences ->
             preferences[PreferencesKeys.SILENT_RENAME] = enabled
+        }
+    }
+
+    suspend fun markOnboardingSeen() {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.HAS_SEEN_ONBOARDING] = true
         }
     }
 }

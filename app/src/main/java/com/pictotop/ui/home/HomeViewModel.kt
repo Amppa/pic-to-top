@@ -49,6 +49,7 @@ data class HomeUiState(
     val pendingBumpItems: List<ImageItem>? = null,
     val pendingCollision: DuplicateCollisionInfo? = null,
     val emptyAlbumDiagnostics: EmptyAlbumDiagnostics = EmptyAlbumDiagnostics(),
+    val showOnboarding: Boolean = false,
     val lastRefreshedAt: Long = System.currentTimeMillis()
 )
 
@@ -70,9 +71,22 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
+            val initialSettings = settingsRepository.settingsFlow.first()
+            if (!initialSettings.hasSeenOnboarding) {
+                _uiState.update { it.copy(showOnboarding = true) }
+            }
+        }
+        viewModelScope.launch {
             settings.collect { currentSettings ->
                 loadAlbumImages(currentSettings.albumPath)
             }
+        }
+    }
+
+    fun dismissOnboarding() {
+        _uiState.update { it.copy(showOnboarding = false) }
+        viewModelScope.launch {
+            settingsRepository.markOnboardingSeen()
         }
     }
 

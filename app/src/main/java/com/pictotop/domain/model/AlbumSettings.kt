@@ -9,6 +9,7 @@ data class AlbumSettings(
     val overrideExif: Boolean = false,
     val albumPath: String = AlbumPathUtils.DEFAULT_ALBUM_PATH,
     val silentRename: Boolean = true,
-    val thumbnailSize: Int = 360
+    val thumbnailSize: Int = 360,
+    val hasSeenOnboarding: Boolean = false
 )
 

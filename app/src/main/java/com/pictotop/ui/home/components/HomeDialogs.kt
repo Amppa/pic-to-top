@@ -1,7 +1,9 @@
 package com.pictotop.ui.home.components
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -20,8 +22,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
 @Composable
@@ -147,6 +151,43 @@ fun ExternalDeleteDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text("保留原圖")
+            }
+        }
+    )
+}
+
+@Composable
+fun OnboardingDialog(
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "歡迎使用 PicToTop",
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column {
+                Text(
+                    text = "此處會顯示目前相簿裡的照片，並依時間排序。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    lineHeight = 20.sp
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "• 點選照片可預覽與置頂，長按可多選批次置頂\n" +
+                        "• 點擊右下角 [+] 可從其他目錄匯入圖片\n" +
+                        "• 右上角設定可切換相簿路徑（支援 Pictures、DCIM、Download）",
+                    style = MaterialTheme.typography.bodyMedium,
+                    lineHeight = 20.sp
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) {
+                Text("開始使用")
             }
         }
     )
