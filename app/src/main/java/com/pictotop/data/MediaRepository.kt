@@ -5,27 +5,32 @@ import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
-import android.provider.OpenableColumns
 import android.util.Log
 import androidx.exifinterface.media.ExifInterface
 import com.pictotop.domain.model.AlbumSettings
 import com.pictotop.domain.model.ImageItem
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
-import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.coroutines.resume
 
 private const val TAG = "MediaRepository"
 
-class MediaRepository(private val context: Context) {
+class MediaRepository(
+    private val context: Context,
+    private val uriResolver: MediaUriResolver = MediaUriResolver(context)
+) {
 
     private fun sanitizeUri(uri: Uri): String = "uri#${uri.hashCode().toUInt().toString(16)}"
 
@@ -34,10 +39,10 @@ class MediaRepository(private val context: Context) {
     suspend fun resolveImageItems(uris: List<Uri>, albumName: String): List<ImageItem> =
         withContext(Dispatchers.IO) {
             uris.map { uri ->
-                val displayName = queryDisplayName(uri) ?: "image_${System.currentTimeMillis()}.png"
-                val size = queryFileSize(uri)
-                val isFromA = isUriInDirectoryA(uri, albumName)
-                val (w, h) = getImageDimensions(uri, 0, 0)
+                val displayName = uriResolver.queryDisplayName(uri) ?: "image_${System.currentTimeMillis()}.png"
+                val size = uriResolver.queryFileSize(uri)
+                val isFromA = uriResolver.isUriInDirectoryA(uri, albumName)
+                val (w, h) = uriResolver.getImageDimensions(uri, 0, 0)
                 ImageItem(
                     uri = uri,
                     displayName = displayName,
@@ -106,11 +111,11 @@ class MediaRepository(private val context: Context) {
                     val rawDateTaken = if (dateTakenColumn >= 0) cursor.getLong(dateTakenColumn) else 0L
                     val dateTaken = if (rawDateTaken > 0) rawDateTaken / 1000L else 0L
 
-                    val contentUri = android.content.ContentUris.withAppendedId(
+                    val contentUri = ContentUris.withAppendedId(
                         MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                         id
                     )
-                    val (w, h) = getImageDimensions(contentUri, msWidth, msHeight)
+                    val (w, h) = uriResolver.getImageDimensions(contentUri, msWidth, msHeight)
 
                     result.add(
                         ImageItem(
@@ -131,26 +136,6 @@ class MediaRepository(private val context: Context) {
 
         result
     }
-
-    private fun getImageDimensions(uri: Uri, mediaStoreWidth: Int, mediaStoreHeight: Int): Pair<Int, Int> {
-        if (mediaStoreWidth > 0 && mediaStoreHeight > 0) {
-            return Pair(mediaStoreWidth, mediaStoreHeight)
-        }
-        return try {
-            contentResolver.openInputStream(uri)?.use { inputStream ->
-                val options = android.graphics.BitmapFactory.Options().apply {
-                    inJustDecodeBounds = true
-                }
-                android.graphics.BitmapFactory.decodeStream(inputStream, null, options)
-                if (options.outWidth > 0 && options.outHeight > 0) {
-                    Pair(options.outWidth, options.outHeight)
-                } else Pair(0, 0)
-            } ?: Pair(0, 0)
-        } catch (_: Exception) {
-            Pair(0, 0)
-        }
-    }
-
 
     /**
      * Bump multiple images to the latest timestamp in the dedicated album directory.
@@ -250,18 +235,6 @@ class MediaRepository(private val context: Context) {
         )
     }
 
-    internal fun buildTempDisplayName(originalName: String, timestampMillis: Long): String {
-        val dotIdx = originalName.lastIndexOf('.')
-        val tmpSuffix = "_pictotop_tmp_$timestampMillis"
-        return if (dotIdx > 0 && dotIdx < originalName.length - 1) {
-            val baseName = originalName.substring(0, dotIdx)
-            val ext = originalName.substring(dotIdx)
-            "$baseName$tmpSuffix$ext"
-        } else {
-            "$originalName$tmpSuffix"
-        }
-    }
-
     private fun renameDisplayNameInPlace(uri: Uri, newName: String): Boolean {
         val targetUri = toMediaStoreUri(uri) ?: uri
         return try {
@@ -311,7 +284,7 @@ class MediaRepository(private val context: Context) {
         return ReplaceOutcome.Success(newUri)
     }
 
-    private fun updateImageInPlace(
+    private suspend fun updateImageInPlace(
         uri: Uri,
         displayName: String,
         timestampSec: Long,
@@ -319,60 +292,124 @@ class MediaRepository(private val context: Context) {
         settings: AlbumSettings
     ): InPlaceUpdateOutcome {
         val targetUri = toMediaStoreUri(uri) ?: uri
-        val mimeType = contentResolver.getType(targetUri) ?: inferMimeType(displayName)
-        // Exclude DATE_ADDED for in-place updates; it is read-only on Android 10+ MediaStore
-        val values = ContentValues().apply {
-            if (settings.overrideDateModified) {
-                put(MediaStore.Images.Media.DATE_MODIFIED, timestampSec)
+        val mimeType = contentResolver.getType(targetUri) ?: uriResolver.inferMimeType(displayName)
+
+        // Probe write access upfront on Android 10+ because MediaProvider ignores DATE_MODIFIED mutations
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                contentResolver.openFileDescriptor(targetUri, "rw")?.use { }
+            } catch (e: SecurityException) {
+                Log.w(TAG, "updateImageInPlace: SecurityException for ${sanitizeUri(targetUri)}", e)
+                return InPlaceUpdateOutcome.PERMISSION_DENIED
+            } catch (e: Exception) {
+                Log.w(TAG, "updateImageInPlace: Write probe failed for ${sanitizeUri(targetUri)}", e)
             }
-            if (settings.overrideDateTaken) {
+        }
+
+        var updatedAny = false
+
+        // Update EXIF before touching file mtime so EXIF save does not alter the exact batch offset
+        if (settings.overrideExif && isExifEligible(mimeType, displayName)) {
+            try {
+                if (tryUpdateExif(targetUri, timestampMillis)) {
+                    updatedAny = true
+                }
+            } catch (e: SecurityException) {
+                Log.w(TAG, "updateImageInPlace: EXIF SecurityException for ${sanitizeUri(targetUri)}", e)
+                return InPlaceUpdateOutcome.PERMISSION_DENIED
+            }
+        }
+
+        if (settings.overrideDateModified) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                val modifiedValues = ContentValues().apply {
+                    put(MediaStore.Images.Media.DATE_MODIFIED, timestampSec)
+                }
+                try {
+                    contentResolver.update(targetUri, modifiedValues, null, null)
+                } catch (e: SecurityException) {
+                    Log.w(TAG, "updateImageInPlace: DATE_MODIFIED SecurityException for ${sanitizeUri(targetUri)}", e)
+                    return InPlaceUpdateOutcome.PERMISSION_DENIED
+                } catch (e: Exception) {
+                    Log.w(TAG, "updateImageInPlace: MediaStore DATE_MODIFIED update failed for ${sanitizeUri(targetUri)}", e)
+                }
+
+                if (!isTimestampUpdated(uriResolver.queryDateModifiedOrNull(targetUri), timestampSec)) {
+                    touchFileAndScan(targetUri, timestampMillis, mimeType)
+                }
+            } else {
+                touchFileAndScan(targetUri, timestampMillis, mimeType)
+            }
+
+            val actualModified = uriResolver.queryDateModifiedOrNull(targetUri)
+            if (!isTimestampUpdated(actualModified, timestampSec)) {
+                Log.w(
+                    TAG,
+                    "updateImageInPlace: DATE_MODIFIED not updated in MediaStore (actual=$actualModified, expected=$timestampSec) for ${sanitizeUri(targetUri)}"
+                )
+                return InPlaceUpdateOutcome.FAILED
+            }
+            updatedAny = true
+        }
+
+        // Update DATE_TAKEN after MediaScanner rescan so scanning does not overwrite it on PNG/WebP
+        if (settings.overrideDateTaken) {
+            val dateTakenValues = ContentValues().apply {
                 put(MediaStore.Images.Media.DATE_TAKEN, timestampMillis)
             }
-        }
-
-        var permissionDenied = false
-
-        // 1. Try MediaStore contentResolver update
-        try {
-            val rows = contentResolver.update(targetUri, values, null, null)
-            if (rows > 0) {
-                if (settings.overrideExif && isExifEligible(mimeType, displayName)) {
-                    tryUpdateExif(targetUri, timestampMillis)
+            try {
+                val rows = contentResolver.update(targetUri, dateTakenValues, null, null)
+                if (rows > 0) {
+                    updatedAny = true
                 }
-                return InPlaceUpdateOutcome.SUCCESS
+            } catch (e: SecurityException) {
+                Log.w(TAG, "updateImageInPlace: DATE_TAKEN SecurityException for ${sanitizeUri(targetUri)}", e)
+                return InPlaceUpdateOutcome.PERMISSION_DENIED
+            } catch (e: Exception) {
+                Log.w(TAG, "updateImageInPlace: DATE_TAKEN update failed for ${sanitizeUri(targetUri)}", e)
             }
-        } catch (e: SecurityException) {
-            permissionDenied = true
-            Log.w(TAG, "updateImageInPlace: SecurityException for ${sanitizeUri(targetUri)}", e)
-        } catch (e: Exception) {
-            Log.w(TAG, "updateImageInPlace: MediaStore update failed for ${sanitizeUri(targetUri)}", e)
         }
 
-        // 2. Fallback to direct File API timestamp modification (for legacy storage / reinstalled app files)
+        val exifSkippedAsIneligible = !settings.overrideDateModified &&
+            !settings.overrideDateTaken &&
+            settings.overrideExif &&
+            !isExifEligible(mimeType, displayName)
+
+        return if (updatedAny || exifSkippedAsIneligible) {
+            InPlaceUpdateOutcome.SUCCESS
+        } else {
+            InPlaceUpdateOutcome.FAILED
+        }
+    }
+
+    private suspend fun touchFileAndScan(targetUri: Uri, timestampMillis: Long, mimeType: String) {
         try {
-            val filePath: String? = queryFilePath(targetUri)
+            val filePath = queryFilePath(targetUri)
             if (!filePath.isNullOrBlank()) {
                 val file = File(filePath)
-                if (file.exists() && file.canWrite()) {
-                    val touched = file.setLastModified(timestampMillis)
-                    if (touched) {
-                        try {
-                            contentResolver.update(targetUri, values, null, null)
-                        } catch (e: Exception) {
-                            Log.w(TAG, "updateImageInPlace: MediaStore refresh after touch failed for ${sanitizeUri(targetUri)}", e)
-                        }
-                        if (settings.overrideExif && isExifEligible(mimeType, displayName)) {
-                            tryUpdateExif(targetUri, timestampMillis)
-                        }
-                        return InPlaceUpdateOutcome.SUCCESS
+                if (file.exists() && file.setLastModified(timestampMillis)) {
+                    scanFileAndAwait(filePath, mimeType)
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "touchFileAndScan: Failed for ${sanitizeUri(targetUri)}", e)
+        }
+    }
+
+    private suspend fun scanFileAndAwait(filePath: String, mimeType: String?) {
+        withTimeoutOrNull(MEDIA_SCAN_TIMEOUT_MS) {
+            suspendCancellableCoroutine<Unit> { cont ->
+                MediaScannerConnection.scanFile(
+                    context.applicationContext,
+                    arrayOf(filePath),
+                    mimeType?.let { arrayOf(it) }
+                ) { _, _ ->
+                    if (cont.isActive) {
+                        cont.resume(Unit)
                     }
                 }
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "updateImageInPlace: File fallback failed for ${sanitizeUri(targetUri)}", e)
         }
-
-        return if (permissionDenied) InPlaceUpdateOutcome.PERMISSION_DENIED else InPlaceUpdateOutcome.FAILED
     }
 
     private fun insertImageToAlbum(
@@ -383,7 +420,7 @@ class MediaRepository(private val context: Context) {
         settings: AlbumSettings
     ): Uri? {
         val relativePath = "${Environment.DIRECTORY_PICTURES}/${settings.albumName}/"
-        val mimeType = contentResolver.getType(sourceUri) ?: inferMimeType(displayName)
+        val mimeType = contentResolver.getType(sourceUri) ?: uriResolver.inferMimeType(displayName)
 
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
@@ -437,9 +474,9 @@ class MediaRepository(private val context: Context) {
         }
     }
 
-    private fun tryUpdateExif(uri: Uri, timestampMillis: Long) {
+    private fun tryUpdateExif(uri: Uri, timestampMillis: Long): Boolean {
         val targetUri = toMediaStoreUri(uri) ?: uri
-        try {
+        return try {
             contentResolver.openFileDescriptor(targetUri, "rw")?.use { pfd ->
                 val exif = ExifInterface(pfd.fileDescriptor)
                 val dateFormat = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US)
@@ -448,9 +485,13 @@ class MediaRepository(private val context: Context) {
                 exif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, dateString)
                 exif.setAttribute(ExifInterface.TAG_DATETIME_DIGITIZED, dateString)
                 exif.saveAttributes()
-            }
+                true
+            } ?: false
+        } catch (e: SecurityException) {
+            throw e
         } catch (_: Exception) {
             // Ignore if EXIF write is unsupported on this stream
+            false
         }
     }
 
@@ -521,127 +562,47 @@ class MediaRepository(private val context: Context) {
         return false
     }
 
-    /**
-     * Resolves a document URI (e.g. from com.android.providers.media.documents)
-     * to a standard MediaStore content URI (content://media/external/images/media/<id>).
-     */
-    fun toMediaStoreUri(uri: Uri): Uri? {
-        val uriStr = uri.toString()
-        if (uriStr.startsWith(MediaStore.Images.Media.EXTERNAL_CONTENT_URI.toString())) {
-            return uri
-        }
+    fun toMediaStoreUri(uri: Uri): Uri? = uriResolver.toMediaStoreUri(uri)
 
-        if (DocumentsContract.isDocumentUri(context, uri)) {
-            val authority = uri.authority
-            if (authority == "com.android.providers.media.documents") {
-                val docId = DocumentsContract.getDocumentId(uri)
-                val parts = docId.split(":")
-                if (parts.size >= 2 && (parts[0] == "image" || parts[0] == "video")) {
-                    val id = parts[1].toLongOrNull()
-                    if (id != null) {
-                        return ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
-                    }
-                }
-            } else if (authority == "com.android.externalstorage.documents") {
-                val docId = DocumentsContract.getDocumentId(uri)
-                val path = docId.substringAfter(':', "")
-                if (path.isNotEmpty()) {
-                    val mediaUri = queryMediaStoreUriByPath(path)
-                    if (mediaUri != null) return mediaUri
-                }
-            } else if (authority == "com.android.providers.downloads.documents") {
-                val docId = DocumentsContract.getDocumentId(uri)
-                if (docId.startsWith("raw:")) {
-                    val rawPath = docId.substringAfter("raw:")
-                    val mediaUri = queryMediaStoreUriByPath(rawPath)
-                    if (mediaUri != null) return mediaUri
-                } else {
-                    val id = docId.toLongOrNull()
-                    if (id != null) {
-                        return ContentUris.withAppendedId(
-                            Uri.parse("content://downloads/public_downloads"),
-                            id
-                        )
-                    }
-                }
-            }
-        }
+    fun isUriInDirectoryA(uri: Uri, albumName: String): Boolean =
+        uriResolver.isUriInDirectoryA(uri, albumName)
 
-        return null
-    }
+    fun queryDateModified(uri: Uri): Long = uriResolver.queryDateModified(uri)
 
-    private fun queryMediaStoreUriByPath(path: String): Uri? {
-        try {
-            val projection = arrayOf(MediaStore.Images.Media._ID)
-            val selection = "${MediaStore.Images.Media.DATA} LIKE ?"
-            val selectionArgs = arrayOf("%/$path")
-            contentResolver.query(
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                projection,
-                selection,
-                selectionArgs,
-                null
-            )?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val id = cursor.getLong(0)
-                    return ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
-                }
-            }
-        } catch (_: Exception) {}
-        return null
-    }
+    fun queryFilePath(uri: Uri): String? = uriResolver.queryFilePath(uri)
 
     /**
      * Builds a system delete confirmation intent for Android 11+ (API 30+).
      * Filters input to only valid MediaStore URIs to prevent IllegalArgumentException crashes.
      */
-    fun buildDeleteIntentSender(uris: List<Uri>): PendingIntent? {
-        if (uris.isEmpty()) return null
+    fun buildDeleteIntentSender(uris: List<Uri>): PendingIntent? =
+        buildMediaRequestIntentSender(uris) { resolver, mediaStoreUris ->
+            MediaStore.createDeleteRequest(resolver, mediaStoreUris)
+        }
+
+    /**
+     * Builds a system write/edit confirmation intent for Android 11+ (API 30+).
+     */
+    fun buildWriteIntentSender(uris: List<Uri>): PendingIntent? =
+        buildMediaRequestIntentSender(uris) { resolver, mediaStoreUris ->
+            MediaStore.createWriteRequest(resolver, mediaStoreUris)
+        }
+
+    private fun buildMediaRequestIntentSender(
+        uris: List<Uri>,
+        requestFactory: (ContentResolver, List<Uri>) -> PendingIntent
+    ): PendingIntent? {
+        if (uris.isEmpty() || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
         return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val mediaStoreUris = uris.mapNotNull { toMediaStoreUri(it) }.distinct()
-                if (mediaStoreUris.isNotEmpty()) {
-                    MediaStore.createDeleteRequest(contentResolver, mediaStoreUris)
-                } else {
-                    null
-                }
+            val mediaStoreUris = uris.mapNotNull { toMediaStoreUri(it) }.distinct()
+            if (mediaStoreUris.isNotEmpty()) {
+                requestFactory(contentResolver, mediaStoreUris)
             } else {
                 null
             }
         } catch (_: Exception) {
             null
         }
-    }
-
-    fun isUriInDirectoryA(uri: Uri, albumName: String): Boolean {
-        val targetPathSegment = "Pictures/$albumName"
-        val mediaUri = toMediaStoreUri(uri) ?: uri
-
-        try {
-            val projection = arrayOf(
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    MediaStore.Images.Media.RELATIVE_PATH
-                } else {
-                    MediaStore.Images.Media.DATA
-                }
-            )
-            contentResolver.query(mediaUri, projection, null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val pathIdx = cursor.getColumnIndex(projection[0])
-                    if (pathIdx != -1) {
-                        val path = cursor.getString(pathIdx)
-                        if (path != null && path.contains(targetPathSegment, ignoreCase = true)) {
-                            return true
-                        }
-                    }
-                }
-            }
-        } catch (_: Exception) {}
-
-        // Fallback string matching for decoded SAF tree URIs
-        val uriStr = Uri.decode(uri.toString())
-        return uriStr.contains("Pictures/$albumName", ignoreCase = true) ||
-                uriStr.contains("Pictures%2F$albumName", ignoreCase = true)
     }
 
     /**
@@ -692,32 +653,6 @@ class MediaRepository(private val context: Context) {
         return@withContext false
     }
 
-    private fun queryDisplayName(uri: Uri): String? {
-        try {
-            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val name = cursor.getString(0)
-                    if (!name.isNullOrBlank()) {
-                        return name.substringAfterLast(':').substringAfterLast('/')
-                    }
-                }
-            }
-        } catch (_: Exception) {}
-        val lastSegment = uri.lastPathSegment
-        return lastSegment?.substringAfterLast(':')?.substringAfterLast('/')
-    }
-
-    fun queryDateModified(uri: Uri): Long {
-        try {
-            contentResolver.query(uri, arrayOf(MediaStore.Images.Media.DATE_MODIFIED), null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst() && !cursor.isNull(0)) {
-                    return cursor.getLong(0)
-                }
-            }
-        } catch (_: Exception) {}
-        return System.currentTimeMillis() / 1000L
-    }
-
     suspend fun replaceExistingImageInAlbum(
         existingUri: Uri,
         newSourceUri: Uri,
@@ -738,71 +673,32 @@ class MediaRepository(private val context: Context) {
         (outcome as? ReplaceOutcome.Success)?.newUri
     }
 
-    private fun queryFileSize(uri: Uri): Long {
-        try {
-            contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    return cursor.getLong(0)
-                }
-            }
-        } catch (_: Exception) {}
-        return 0L
-    }
-
-
-    private fun inferMimeType(name: String): String {
-        val lower = name.lowercase(Locale.ROOT)
-        return when {
-            lower.endsWith(".png") -> "image/png"
-            lower.endsWith(".gif") -> "image/gif"
-            lower.endsWith(".webp") -> "image/webp"
-            lower.endsWith(".heic") || lower.endsWith(".heif") -> "image/heic"
-            else -> "image/jpeg"
-        }
-    }
-
-    /**
-     * Builds a system write/edit confirmation intent for Android 11+ (API 30+).
-     */
-    fun buildWriteIntentSender(uris: List<Uri>): PendingIntent? {
-        if (uris.isEmpty()) return null
-        return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val mediaStoreUris = uris.mapNotNull { toMediaStoreUri(it) }.distinct()
-                if (mediaStoreUris.isNotEmpty()) {
-                    MediaStore.createWriteRequest(contentResolver, mediaStoreUris)
-                } else {
-                    null
-                }
-            } else {
-                null
-            }
-        } catch (_: Exception) {
-            null
-        }
-    }
-
     private fun isExifEligible(mimeType: String, displayName: String): Boolean {
         return mimeType == "image/jpeg" ||
                 displayName.endsWith(".jpg", ignoreCase = true) ||
                 displayName.endsWith(".jpeg", ignoreCase = true)
     }
 
-    fun queryFilePath(uri: Uri): String? {
-        val targetUri = toMediaStoreUri(uri) ?: uri
-        try {
-            val projection = arrayOf(MediaStore.Images.Media.DATA)
-            contentResolver.query(targetUri, projection, null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val idx = cursor.getColumnIndex(MediaStore.Images.Media.DATA)
-                    if (idx != -1) {
-                        val path = cursor.getString(idx)
-                        if (!path.isNullOrBlank()) return path
-                    }
-                }
+    companion object {
+        private const val MEDIA_SCAN_TIMEOUT_MS = 3_000L
+
+        internal fun isTimestampUpdated(
+            actualSec: Long?,
+            expectedSec: Long,
+            toleranceSec: Long = 2L
+        ): Boolean = actualSec != null && actualSec >= expectedSec - toleranceSec
+
+        internal fun buildTempDisplayName(originalName: String, timestampMillis: Long): String {
+            val dotIdx = originalName.lastIndexOf('.')
+            val tmpSuffix = "_pictotop_tmp_$timestampMillis"
+            return if (dotIdx > 0 && dotIdx < originalName.length - 1) {
+                val baseName = originalName.substring(0, dotIdx)
+                val ext = originalName.substring(dotIdx)
+                "$baseName$tmpSuffix$ext"
+            } else {
+                "$originalName$tmpSuffix"
             }
-        } catch (_: Exception) {}
-        return null
+        }
     }
 }
 

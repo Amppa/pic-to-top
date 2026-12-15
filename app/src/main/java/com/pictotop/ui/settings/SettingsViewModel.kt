@@ -12,9 +12,9 @@ import kotlinx.coroutines.launch
 
 class SettingsViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val mediaRepository = SettingsRepository(application)
+    private val settingsRepository = SettingsRepository(application)
 
-    val settings: StateFlow<AlbumSettings> = mediaRepository.settingsFlow.stateIn(
+    val settings: StateFlow<AlbumSettings> = settingsRepository.settingsFlow.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = AlbumSettings()
@@ -32,7 +32,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         if (!enabled && !canDisable(s.overrideDateModified, s.overrideDateTaken, s.overrideExif)) {
             return // Guard: At least one must stay enabled
         }
-        viewModelScope.launch { mediaRepository.updateOverrideDateAdded(enabled) }
+        viewModelScope.launch { settingsRepository.updateOverrideDateAdded(enabled) }
     }
 
     fun setOverrideDateModified(enabled: Boolean) {
@@ -40,7 +40,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         if (!enabled && !canDisable(s.overrideDateAdded, s.overrideDateTaken, s.overrideExif)) {
             return // Guard: At least one must stay enabled
         }
-        viewModelScope.launch { mediaRepository.updateOverrideDateModified(enabled) }
+        viewModelScope.launch { settingsRepository.updateOverrideDateModified(enabled) }
     }
 
     fun setOverrideDateTaken(enabled: Boolean) {
@@ -48,7 +48,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         if (!enabled && !canDisable(s.overrideDateAdded, s.overrideDateModified, s.overrideExif)) {
             return // Guard: At least one must stay enabled
         }
-        viewModelScope.launch { mediaRepository.updateOverrideDateTaken(enabled) }
+        viewModelScope.launch { settingsRepository.updateOverrideDateTaken(enabled) }
     }
 
     fun setOverrideExif(enabled: Boolean) {
@@ -56,15 +56,15 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         if (!enabled && !canDisable(s.overrideDateAdded, s.overrideDateModified, s.overrideDateTaken)) {
             return // Guard: At least one must stay enabled
         }
-        viewModelScope.launch { mediaRepository.updateOverrideExif(enabled) }
+        viewModelScope.launch { settingsRepository.updateOverrideExif(enabled) }
     }
 
     fun setAlbumName(name: String) {
-        viewModelScope.launch { mediaRepository.updateAlbumName(name) }
+        viewModelScope.launch { settingsRepository.updateAlbumName(name) }
     }
 
     fun setSilentRename(enabled: Boolean) {
-        viewModelScope.launch { mediaRepository.updateSilentRename(enabled) }
+        viewModelScope.launch { settingsRepository.updateSilentRename(enabled) }
     }
 }
 

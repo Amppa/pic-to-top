@@ -1,6 +1,7 @@
 package com.pictotop.ui.home
 
 import android.app.Application
+import android.app.PendingIntent
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
@@ -98,28 +99,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun buildGridEntries(items: List<ImageItem>, lastRefreshedAt: Long): List<GridEntry> {
-        if (items.isEmpty()) return emptyList()
-        val threshold = (lastRefreshedAt / 1000) - RECENT_THRESHOLD_SECONDS
-        val recent = items.filter { it.dateModified >= threshold }
-        val older = items.filter { it.dateModified < threshold }
-
-        val entries = mutableListOf<GridEntry>()
-        if (recent.isNotEmpty()) {
-            entries.add(GridEntry.Header(title = "30分鐘以內照片", count = recent.size, id = "header_recent"))
-            recent.forEach { item ->
-                entries.add(GridEntry.Photo(item = item))
-            }
-        }
-        if (older.isNotEmpty()) {
-            entries.add(GridEntry.Header(title = "30分鐘以前的照片", count = older.size, id = "header_older"))
-            older.forEach { item ->
-                entries.add(GridEntry.Photo(item = item))
-            }
-        }
-        return entries
-    }
-
     /**
      * Triggered when the user taps the floating [+] button and selects external images.
      * Checks for filename collisions in target album before copying.
@@ -128,7 +107,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
             _uiState.update { it.copy(isProcessing = true, statusMessage = null) }
-            val currentSettings = settings.value
+            val currentSettings = settingsRepository.settingsFlow.first()
             processIncomingUris(
                 urisToProcess = uris,
                 accumulatedItems = emptyList(),
@@ -142,46 +121,43 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         accumulatedItems: List<ImageItem>,
         currentSettings: AlbumSettings
     ) {
-        if (urisToProcess.isEmpty()) {
-            _uiState.update { it.copy(isProcessing = false, pendingCollision = null) }
-            if (accumulatedItems.isNotEmpty()) {
-                bumpItemsInternal(accumulatedItems)
-            }
-            return
-        }
+        val queue = ArrayDeque(urisToProcess)
+        val pendingBump = accumulatedItems.toMutableList()
+        val existingByName = _uiState.value.albumItems.associateBy { it.displayName.lowercase() }
 
-        val nextUri = urisToProcess.first()
-        val remainingUris = urisToProcess.drop(1)
+        while (queue.isNotEmpty()) {
+            val nextUri = queue.removeFirst()
+            val resolvedItem = mediaRepository
+                .resolveImageItems(listOf(nextUri), currentSettings.albumName)
+                .firstOrNull() ?: continue
 
-        val resolvedItem = mediaRepository.resolveImageItems(listOf(nextUri), currentSettings.albumName).firstOrNull()
-        if (resolvedItem == null) {
-            processIncomingUris(remainingUris, accumulatedItems, currentSettings)
-            return
-        }
-
-        val existingDuplicate = _uiState.value.albumItems.find {
-            it.displayName.equals(resolvedItem.displayName, ignoreCase = true)
-        }
-
-        if (existingDuplicate != null) {
-            val dateModified = mediaRepository.queryDateModified(nextUri)
-            val collisionInfo = DuplicateCollisionInfo(
-                existingItem = existingDuplicate,
-                newUri = nextUri,
-                newDisplayName = resolvedItem.displayName,
-                newSize = resolvedItem.size,
-                newDateModified = dateModified,
-                remainingUris = remainingUris,
-                accumulatedItemsToBump = accumulatedItems
-            )
-            _uiState.update {
-                it.copy(
-                    isProcessing = false,
-                    pendingCollision = collisionInfo
+            val existingDuplicate = existingByName[resolvedItem.displayName.lowercase()]
+            if (existingDuplicate != null) {
+                val dateModified = mediaRepository.queryDateModified(nextUri)
+                val collisionInfo = DuplicateCollisionInfo(
+                    existingItem = existingDuplicate,
+                    newUri = nextUri,
+                    newDisplayName = resolvedItem.displayName,
+                    newSize = resolvedItem.size,
+                    newDateModified = dateModified,
+                    remainingUris = queue.toList(),
+                    accumulatedItemsToBump = pendingBump.toList()
                 )
+                _uiState.update {
+                    it.copy(
+                        isProcessing = false,
+                        pendingCollision = collisionInfo
+                    )
+                }
+                return
             }
-        } else {
-            processIncomingUris(remainingUris, accumulatedItems + resolvedItem, currentSettings)
+
+            pendingBump.add(resolvedItem)
+        }
+
+        _uiState.update { it.copy(isProcessing = false, pendingCollision = null) }
+        if (pendingBump.isNotEmpty()) {
+            bumpItemsInternal(pendingBump)
         }
     }
 
@@ -189,7 +165,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         val collision = _uiState.value.pendingCollision ?: return
         _uiState.update { it.copy(pendingCollision = null, isProcessing = true) }
         viewModelScope.launch {
-            val currentSettings = settings.value
+            val currentSettings = settingsRepository.settingsFlow.first()
             val resolvedItem = ImageItem(
                 uri = collision.newUri,
                 displayName = collision.newDisplayName,
@@ -208,7 +184,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         val collision = _uiState.value.pendingCollision ?: return
         _uiState.update { it.copy(pendingCollision = null, isProcessing = true) }
         viewModelScope.launch {
-            val currentSettings = settings.value
+            val currentSettings = settingsRepository.settingsFlow.first()
             val newUri = mediaRepository.replaceExistingImageInAlbum(
                 existingUri = collision.existingItem.uri,
                 newSourceUri = collision.newUri,
@@ -235,7 +211,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         val collision = _uiState.value.pendingCollision ?: return
         _uiState.update { it.copy(pendingCollision = null, isProcessing = true) }
         viewModelScope.launch {
-            val currentSettings = settings.value
+            val currentSettings = settingsRepository.settingsFlow.first()
             processIncomingUris(
                 urisToProcess = collision.remainingUris,
                 accumulatedItems = collision.accumulatedItemsToBump,
@@ -294,7 +270,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         viewModelScope.launch {
             _uiState.update { it.copy(isProcessing = true, statusMessage = null) }
-            val currentSettings = settings.first()
+            val currentSettings = settingsRepository.settingsFlow.first()
             val result = mediaRepository.bumpImages(items, currentSettings)
 
             // Refresh album view immediately so the newly bumped image is at the top
@@ -460,7 +436,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch {
-            val currentSettings = settings.first()
+            val currentSettings = settingsRepository.settingsFlow.first()
             val success = mediaRepository.renameImage(
                 uri = targetUri,
                 newName = finalName,
@@ -513,7 +489,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
         if (success && pendingAction != null) {
             viewModelScope.launch {
-                val currentSettings = settings.first()
+                val currentSettings = settingsRepository.settingsFlow.first()
                 val (targetUri, finalName) = pendingAction
                 val renamed = mediaRepository.renameImage(
                     uri = targetUri,
@@ -542,6 +518,12 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    fun buildDeleteIntentSender(uris: List<Uri>): PendingIntent? =
+        mediaRepository.buildDeleteIntentSender(uris)
+
+    fun buildWriteIntentSender(uris: List<Uri>): PendingIntent? =
+        mediaRepository.buildWriteIntentSender(uris)
 
     private fun finishBumpCycle(bumpedCount: Int, failedCount: Int = 0, rollbackFailuresCount: Int = 0) {
         val message = when {
