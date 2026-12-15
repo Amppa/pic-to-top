@@ -32,7 +32,7 @@ import androidx.compose.ui.unit.dp
 fun HomeTopBar(
     isMultiSelectMode: Boolean,
     checkedCount: Int,
-    albumName: String,
+    albumPath: String,
     onClearSelection: () -> Unit,
     onDeleteClick: () -> Unit,
     onBumpClick: () -> Unit,
@@ -95,7 +95,7 @@ fun HomeTopBar(
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
-                        text = "相簿：Pictures/$albumName",
+                        text = "相簿：$albumPath",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

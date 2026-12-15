@@ -59,8 +59,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { settingsRepository.updateOverrideExif(enabled) }
     }
 
-    fun setAlbumName(name: String) {
-        viewModelScope.launch { settingsRepository.updateAlbumName(name) }
+    fun setAlbumPath(path: String) {
+        viewModelScope.launch { settingsRepository.updateAlbumPath(path) }
     }
 
     fun setSilentRename(enabled: Boolean) {

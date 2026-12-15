@@ -9,6 +9,7 @@ import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import com.pictotop.util.AlbumPathUtils
 import java.util.Locale
 
 /**
@@ -54,6 +55,11 @@ class MediaUriResolver(private val context: Context) {
                         val rawPath = docId.substringAfter("raw:")
                         val mediaUri = queryMediaStoreUriByPath(rawPath)
                         if (mediaUri != null) return mediaUri
+                    } else if (docId.startsWith("msf:")) {
+                        val id = docId.substringAfter("msf:").toLongOrNull()
+                        if (id != null) {
+                            return ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+                        }
                     } else {
                         val id = docId.toLongOrNull()
                         if (id != null) {
@@ -91,8 +97,7 @@ class MediaUriResolver(private val context: Context) {
         return null
     }
 
-    fun isUriInDirectoryA(uri: Uri, albumName: String): Boolean {
-        val targetPathSegment = "Pictures/$albumName"
+    fun isUriInDirectoryA(uri: Uri, albumPath: String): Boolean {
         val mediaUri = toMediaStoreUri(uri) ?: uri
 
         try {
@@ -108,7 +113,7 @@ class MediaUriResolver(private val context: Context) {
                     val pathIdx = cursor.getColumnIndex(projection[0])
                     if (pathIdx != -1) {
                         val path = cursor.getString(pathIdx)
-                        if (path != null && path.contains(targetPathSegment, ignoreCase = true)) {
+                        if (AlbumPathUtils.isPathInAlbum(path, albumPath)) {
                             return true
                         }
                     }
@@ -117,9 +122,7 @@ class MediaUriResolver(private val context: Context) {
         } catch (_: Exception) {}
 
         // Fallback string matching for decoded SAF tree URIs
-        val uriStr = Uri.decode(uri.toString())
-        return uriStr.contains("Pictures/$albumName", ignoreCase = true) ||
-                uriStr.contains("Pictures%2F$albumName", ignoreCase = true)
+        return AlbumPathUtils.isPathInAlbum(Uri.decode(uri.toString()), albumPath)
     }
 
     fun queryDisplayName(uri: Uri): String? {

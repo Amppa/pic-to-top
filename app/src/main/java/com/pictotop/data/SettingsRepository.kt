@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.pictotop.domain.model.AlbumSettings
+import com.pictotop.util.AlbumPathUtils
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -21,6 +22,7 @@ class SettingsRepository(private val context: Context) {
         val OVERRIDE_DATE_TAKEN = booleanPreferencesKey("override_date_taken")
         val OVERRIDE_EXIF = booleanPreferencesKey("override_exif")
         val ALBUM_NAME = stringPreferencesKey("album_name")
+        val ALBUM_PATH = stringPreferencesKey("album_path")
         val SILENT_RENAME = booleanPreferencesKey("silent_rename")
     }
 
@@ -29,7 +31,9 @@ class SettingsRepository(private val context: Context) {
         val overrideDateModified = preferences[PreferencesKeys.OVERRIDE_DATE_MODIFIED] ?: true
         val overrideDateTaken = preferences[PreferencesKeys.OVERRIDE_DATE_TAKEN] ?: false
         val overrideExif = preferences[PreferencesKeys.OVERRIDE_EXIF] ?: false
-        val albumName = preferences[PreferencesKeys.ALBUM_NAME] ?: "PicToTop"
+        val storedPath = preferences[PreferencesKeys.ALBUM_PATH]
+        val albumPath = AlbumPathUtils.normalizeSupportedPath(storedPath)
+            ?: AlbumPathUtils.migrateLegacyAlbumName(preferences[PreferencesKeys.ALBUM_NAME])
         val silentRename = preferences[PreferencesKeys.SILENT_RENAME] ?: true
 
         AlbumSettings(
@@ -37,7 +41,7 @@ class SettingsRepository(private val context: Context) {
             overrideDateModified = overrideDateModified,
             overrideDateTaken = overrideDateTaken,
             overrideExif = overrideExif,
-            albumName = albumName,
+            albumPath = albumPath,
             silentRename = silentRename
         )
     }
@@ -66,11 +70,12 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
-    suspend fun updateAlbumName(name: String) {
-        val sanitized = name.trim().ifEmpty { "PicToTop" }
+    suspend fun updateAlbumPath(path: String): Boolean {
+        val normalized = AlbumPathUtils.normalizeSupportedPath(path) ?: return false
         context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.ALBUM_NAME] = sanitized
+            preferences[PreferencesKeys.ALBUM_PATH] = normalized
         }
+        return true
     }
 
     suspend fun updateSilentRename(enabled: Boolean) {

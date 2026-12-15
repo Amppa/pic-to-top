@@ -121,7 +121,7 @@ fun RenameDialog(
 
 @Composable
 fun ExternalDeleteDialog(
-    albumName: String,
+    albumPath: String,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
 ) {
@@ -130,7 +130,7 @@ fun ExternalDeleteDialog(
         title = { Text("是否刪除原本的照片？") },
         text = {
             Text(
-                "圖片已成功推進時序並移入 $albumName 目錄。\n刪除原圖可防止手機相簿中產生重複梗圖。"
+                "圖片已成功推進時序並移入 $albumPath 目錄。\n刪除原圖可防止手機相簿中產生重複梗圖。"
             )
         },
         confirmButton = {

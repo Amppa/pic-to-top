@@ -33,7 +33,7 @@ import androidx.compose.ui.unit.sp
 
 @Composable
 fun EmptyAlbumView(
-    albumName: String,
+    albumPath: String,
     hasPermission: Boolean,
     onRequestPermission: () -> Unit,
     onOpenFileManager: () -> Unit
@@ -108,7 +108,7 @@ fun EmptyAlbumView(
             }
         } else {
             Text(
-                text = "$albumName 目錄尚無圖片",
+                text = "$albumPath 目錄尚無圖片",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onBackground

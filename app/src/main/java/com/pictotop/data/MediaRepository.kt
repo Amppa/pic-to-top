@@ -8,13 +8,14 @@ import android.content.Context
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.util.Log
 import androidx.exifinterface.media.ExifInterface
 import com.pictotop.domain.model.AlbumSettings
 import com.pictotop.domain.model.ImageItem
+import com.pictotop.util.AlbumPathUtils
+import com.pictotop.util.MediaInsertCollection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -36,12 +37,12 @@ class MediaRepository(
 
     private val contentResolver: ContentResolver get() = context.contentResolver
 
-    suspend fun resolveImageItems(uris: List<Uri>, albumName: String): List<ImageItem> =
+    suspend fun resolveImageItems(uris: List<Uri>, albumPath: String): List<ImageItem> =
         withContext(Dispatchers.IO) {
             uris.map { uri ->
                 val displayName = uriResolver.queryDisplayName(uri) ?: "image_${System.currentTimeMillis()}.png"
                 val size = uriResolver.queryFileSize(uri)
-                val isFromA = uriResolver.isUriInDirectoryA(uri, albumName)
+                val isFromA = uriResolver.isUriInDirectoryA(uri, albumPath)
                 val (w, h) = uriResolver.getImageDimensions(uri, 0, 0)
                 ImageItem(
                     uri = uri,
@@ -55,11 +56,12 @@ class MediaRepository(
         }
 
     /**
-     * Load all existing images previously bumped into directory A (Pictures/<albumName>).
+     * Load all existing images in the configured album directory (Pictures/, DCIM/, or Download/).
      * Sorted by DATE_MODIFIED descending so the most recent memes appear first.
      */
-    suspend fun loadAlbumImages(albumName: String): List<ImageItem> = withContext(Dispatchers.IO) {
+    suspend fun loadAlbumImages(albumPath: String): List<ImageItem> = withContext(Dispatchers.IO) {
         val result = mutableListOf<ImageItem>()
+        val relPath = AlbumPathUtils.toMediaStoreRelativePath(albumPath)
         val projection = arrayOf(
             MediaStore.Images.Media._ID,
             MediaStore.Images.Media.DISPLAY_NAME,
@@ -75,10 +77,10 @@ class MediaRepository(
         val selectionArgs: Array<String>
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             selection = "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?"
-            selectionArgs = arrayOf("${Environment.DIRECTORY_PICTURES}/$albumName/%")
+            selectionArgs = arrayOf("$relPath%")
         } else {
             selection = "${MediaStore.Images.Media.DATA} LIKE ?"
-            selectionArgs = arrayOf("%/${Environment.DIRECTORY_PICTURES}/$albumName/%")
+            selectionArgs = arrayOf("%/$relPath%")
         }
 
         val sortOrder = "${MediaStore.Images.Media.DATE_MODIFIED} DESC, ${MediaStore.Images.Media._ID} DESC"
@@ -419,30 +421,39 @@ class MediaRepository(
         timestampMillis: Long,
         settings: AlbumSettings
     ): Uri? {
-        val relativePath = "${Environment.DIRECTORY_PICTURES}/${settings.albumName}/"
+        val relativePath = AlbumPathUtils.toMediaStoreRelativePath(settings.albumPath)
         val mimeType = contentResolver.getType(sourceUri) ?: uriResolver.inferMimeType(displayName)
+        val insertCollection = AlbumPathUtils.insertCollectionFor(settings.albumPath)
+        val collectionUri = if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            insertCollection == MediaInsertCollection.DOWNLOADS
+        ) {
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI
+        } else {
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        }
 
         val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
-            put(MediaStore.Images.Media.MIME_TYPE, mimeType)
+            put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+            put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                put(MediaStore.Images.Media.RELATIVE_PATH, relativePath)
-                put(MediaStore.Images.Media.IS_PENDING, 1)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
 
             if (settings.overrideDateAdded) {
-                put(MediaStore.Images.Media.DATE_ADDED, timestampSec)
+                put(MediaStore.MediaColumns.DATE_ADDED, timestampSec)
             }
             if (settings.overrideDateModified) {
-                put(MediaStore.Images.Media.DATE_MODIFIED, timestampSec)
+                put(MediaStore.MediaColumns.DATE_MODIFIED, timestampSec)
             }
             if (settings.overrideDateTaken) {
                 put(MediaStore.Images.Media.DATE_TAKEN, timestampMillis)
             }
         }
 
-        val targetUri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+        val targetUri = contentResolver.insert(collectionUri, values)
             ?: return null
 
         try {
@@ -460,7 +471,7 @@ class MediaRepository(
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 values.clear()
-                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                values.put(MediaStore.MediaColumns.IS_PENDING, 0)
                 contentResolver.update(targetUri, values, null, null)
             }
 
@@ -564,8 +575,8 @@ class MediaRepository(
 
     fun toMediaStoreUri(uri: Uri): Uri? = uriResolver.toMediaStoreUri(uri)
 
-    fun isUriInDirectoryA(uri: Uri, albumName: String): Boolean =
-        uriResolver.isUriInDirectoryA(uri, albumName)
+    fun isUriInDirectoryA(uri: Uri, albumPath: String): Boolean =
+        uriResolver.isUriInDirectoryA(uri, albumPath)
 
     fun queryDateModified(uri: Uri): Long = uriResolver.queryDateModified(uri)
 

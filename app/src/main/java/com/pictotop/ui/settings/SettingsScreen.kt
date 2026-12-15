@@ -44,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pictotop.util.AlbumPathUtils
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -58,14 +59,22 @@ fun SettingsScreen(
     val settings by viewModel.settings.collectAsState()
     var showTimeStrategyDialog by remember { mutableStateOf(false) }
     var showRenameStrategyDialog by remember { mutableStateOf(false) }
+    var showUnsupportedFolderDialog by remember { mutableStateOf(false) }
 
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri: Uri? ->
         if (uri != null) {
-            val extractedName = extractAlbumNameFromTreeUri(uri)
-            if (!extractedName.isNullOrBlank()) {
-                viewModel.setAlbumName(extractedName)
+            val docId = try {
+                DocumentsContract.getTreeDocumentId(uri)
+            } catch (_: Exception) {
+                uri.lastPathSegment
+            }
+            val extractedPath = AlbumPathUtils.parseTreeDocumentId(docId)
+            if (extractedPath != null) {
+                viewModel.setAlbumPath(extractedPath)
+            } else {
+                showUnsupportedFolderDialog = true
             }
         }
     }
@@ -115,7 +124,7 @@ fun SettingsScreen(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Pictures/${settings.albumName}",
+                    text = settings.albumPath,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -304,32 +313,32 @@ fun SettingsScreen(
                     }
                 )
             }
+
+            if (showUnsupportedFolderDialog) {
+                AlertDialog(
+                    onDismissRequest = { showUnsupportedFolderDialog = false },
+                    title = {
+                        Text(
+                            text = "不支援的目錄",
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = "因 Android 儲存空間限制，相簿路徑僅支援內部儲存空間的 Pictures、DCIM 與 Download 目錄（及其子資料夾）。",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showUnsupportedFolderDialog = false }) {
+                            Text("知道了", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                )
+            }
         }
     }
-}
-
-private fun extractAlbumNameFromTreeUri(treeUri: Uri): String? {
-    val docId = try {
-        DocumentsContract.getTreeDocumentId(treeUri)
-    } catch (_: Exception) {
-        treeUri.lastPathSegment
-    } ?: return null
-
-    val pathPart = if (docId.contains(":")) {
-        docId.substringAfter(":")
-    } else {
-        docId
-    }.trim('/')
-
-    if (pathPart.isBlank()) return null
-
-    val albumPath = if (pathPart.startsWith("Pictures/", ignoreCase = true)) {
-        pathPart.substring("Pictures/".length).trim('/')
-    } else {
-        pathPart.substringAfterLast('/').trim('/')
-    }
-
-    return albumPath.ifEmpty { null }
 }
 
 @Composable

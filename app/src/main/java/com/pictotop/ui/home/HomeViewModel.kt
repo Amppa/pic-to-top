@@ -69,16 +69,16 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch {
             settings.collect { currentSettings ->
-                loadAlbumImages(currentSettings.albumName)
+                loadAlbumImages(currentSettings.albumPath)
             }
         }
     }
 
-    fun loadAlbumImages(albumName: String = settings.value.albumName, showFeedback: Boolean = false) {
+    fun loadAlbumImages(albumPath: String = settings.value.albumPath, showFeedback: Boolean = false) {
         loadAlbumJob?.cancel()
         loadAlbumJob = viewModelScope.launch {
             try {
-                val items = mediaRepository.loadAlbumImages(albumName)
+                val items = mediaRepository.loadAlbumImages(albumPath)
                 val refreshedAt = System.currentTimeMillis()
                 val entries = buildGridEntries(items, refreshedAt)
                 _uiState.update {
@@ -128,7 +128,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         while (queue.isNotEmpty()) {
             val nextUri = queue.removeFirst()
             val resolvedItem = mediaRepository
-                .resolveImageItems(listOf(nextUri), currentSettings.albumName)
+                .resolveImageItems(listOf(nextUri), currentSettings.albumPath)
                 .firstOrNull() ?: continue
 
             val existingDuplicate = existingByName[resolvedItem.displayName.lowercase()]
@@ -191,7 +191,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 displayName = collision.newDisplayName,
                 settings = currentSettings
             )
-            loadAlbumImages(currentSettings.albumName)
+            loadAlbumImages(currentSettings.albumPath)
 
             val updatedAccumulated = collision.accumulatedItemsToBump
             if (newUri != null) {
@@ -274,7 +274,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             val result = mediaRepository.bumpImages(items, currentSettings)
 
             // Refresh album view immediately so the newly bumped image is at the top
-            loadAlbumImages(currentSettings.albumName)
+            loadAlbumImages(currentSettings.albumPath)
 
             if (allowWritePermissionPrompt && result.writePermissionRequiredUris.isNotEmpty()) {
                 val itemsNeedingWrite = items.filter { it.uri in result.writePermissionRequiredUris }

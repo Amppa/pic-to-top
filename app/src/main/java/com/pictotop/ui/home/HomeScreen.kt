@@ -104,7 +104,7 @@ fun HomeScreen(
             HomeTopBar(
                 isMultiSelectMode = uiState.isMultiSelectMode,
                 checkedCount = uiState.checkedItemUris.size,
-                albumName = settings.albumName,
+                albumPath = settings.albumPath,
                 onClearSelection = { viewModel.clearMultiSelect() },
                 onDeleteClick = { showDeleteConfirmDialog = true },
                 onBumpClick = { viewModel.bumpCheckedItems() },
@@ -145,9 +145,9 @@ fun HomeScreen(
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 if (uiState.albumItems.isEmpty()) {
-                    // Empty state: Pictures/<Album> is currently empty or awaiting permission
+                    // Empty state: target album is currently empty or awaiting permission
                     EmptyAlbumView(
-                        albumName = settings.albumName,
+                        albumPath = settings.albumPath,
                         hasPermission = hasPermission,
                         onRequestPermission = {
                             permissionLauncher.launch(getRequiredPermissions())
@@ -272,7 +272,7 @@ fun HomeScreen(
             // Dialog: Ask whether to delete external original images
             if (uiState.externalUrisToAskDelete != null) {
                 ExternalDeleteDialog(
-                    albumName = settings.albumName,
+                    albumPath = settings.albumPath,
                     onDismiss = { viewModel.onDismissExternalDelete() },
                     onConfirm = { viewModel.onConfirmExternalDelete() }
                 )
