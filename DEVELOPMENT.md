@@ -26,7 +26,8 @@ PicToTop uses a **Clean Architecture + MVI/MVVM** approach with Unidirectional D
                                    ▼
                       ┌─────────────────────────┐
                       │       Data Layer        │
-                      │  - MediaRepository│ ◄── ContentResolver / MediaStore
+                      │  - MediaRepository      │ ◄── ContentResolver / MediaStore
+                      │  - MediaUriResolver     │ ◄── URI & Metadata Queries
                       │  - SettingsRepository   │ ◄── Jetpack DataStore Preferences
                       └─────────────────────────┘
 ```
@@ -42,7 +43,7 @@ Different OEM galleries and third-party image pickers (such as Bilibili, WeChat,
 - System galleries often sort by `MediaStore.Images.Media.DATE_TAKEN DESC` (milliseconds).
 
 **Implementation**:
-`MediamediaRepository\.kt` writes all three fields simultaneously to the current system epoch:
+`MediaRepository.kt` writes the enabled timestamp fields simultaneously to the current system epoch:
 ```kotlin
 values.put(MediaStore.Images.Media.DATE_ADDED, timestampSec)
 values.put(MediaStore.Images.Media.DATE_MODIFIED, timestampSec)
@@ -71,17 +72,18 @@ To avoid out-of-memory errors (OOM) and quality loss, and to retain full GIF/Web
 - **Media Permissions (`READ_MEDIA_IMAGES` / `READ_EXTERNAL_STORAGE`)**:
   - Required to read existing images in `Pictures/PicToTop` created by previous app installations (or across re-installs).
   - Automatically requested on startup or manual refresh.
-- **Self-Owned Asset Privilege**: Files created within `Pictures/PicToTop` by the current installation are owned by PicToTop under Android Scoped Storage CDD guidelines.
-  - When a self-owned asset already in Directory A is re-bumped, `contentResolver.delete(oldUri, null, null)` executes **silently without any system dialog**.
+- **Self-Owned Asset Privilege & Duplicate-Free Re-Bump**: Files created within `Pictures/PicToTop` by the current installation are owned by PicToTop under Android Scoped Storage CDD guidelines.
+  - When re-bumping an existing file in Directory A that cannot be updated in place (e.g., `overrideDateAdded` is enabled), `MediaRepository.copyReplaceWithOriginalName` uses a two-phase temporary display name (`_pictotop_tmp_<ts>`) to insert the new copy, delete the old entry silently, and rename the new entry back to the exact original filename without MediaStore appending ` (1)`.
 - **External Asset Safety & Reinstall Fallback**:
   - Files originating from other directories (e.g., `Downloads`, `DCIM`) or from previous installations where ownership was severed require user consent.
   - Deletions are batched through `MediaStore.createDeleteRequest` (Android 11+ / API 30+) to prompt only once for all external or previous items.
 
 ### E. Memory & GPU Pipeline Optimization (Coil 2.x & Downsampling)
-Thumbnails in `PicToTopApplication.kt` and `ImageGridCard.kt` strictly configure hardware acceleration:
+Thumbnails in `PicToTopApplication.kt` and `MemePhotoGrid.kt` strictly configure hardware acceleration:
 - **Global ImageLoader**: Configures 25% RAM memory cache, 250MB disk cache, and `.allowHardware(true)` for zero-copy GPU rendering pipeline.
-- **3-Tier Configurable Downsampling**: 100px (ultra-fast), 150px (balanced - default), and 240px (high-res).
-- **Cache Key Invalidation**: `memoryCacheKey("${uri}_${thumbnailSize}")` ensures exact cache resolution matching when switching quality settings.
+- **Fixed 360px Downsampling**: Grid thumbnails decode at `360px` (`AlbumSettings.thumbnailSize = 360`) for crisp rendering and low memory footprint across 120Hz scrolling.
+- **Cache Key Invalidation**: `memoryCacheKey("${uri}_${thumbnailSize}")` ensures exact cache resolution matching.
+- **Zero-Allocation Bind Path**: `MemePhotoGrid.kt` caches selection border and badge `GradientDrawable` instances per `PhotoViewHolder` to avoid GC churn during fast scrolling.
 - **Zero-RAM Dimension Fallback**: `BitmapFactory.Options(inJustDecodeBounds = true)` parses width/height without allocating bitmap memory.
 
 ### F. Duplicate Import Collision Resolution
@@ -111,8 +113,9 @@ pic-to-top/
 │   │       ├── MainActivity.kt               # Entry point, navigation, and IntentSender handling
 │   │       ├── PicToTopApplication.kt         # Application class & Coil ImageLoaderFactory
 │   │       ├── data/
-│   │       │   ├── MediamediaRepository\.kt   # MediaStore insertion, stream copy, EXIF, File API deletion
-│   │       │   ├── SettingsmediaRepository\.kt      # DataStore Preferences persistence
+│   │       │   ├── MediaRepository.kt        # MediaStore mutations, stream copy, EXIF, IntentSender builders
+│   │       │   ├── MediaUriResolver.kt       # URI normalization and read-only metadata queries
+│   │       │   ├── SettingsRepository.kt     # DataStore Preferences persistence
 │   │       │   └── fetcher/
 │   │       │       └── MediaStoreThumbnailFetcher.kt # Optimized thumbnail fetcher
 │   │       ├── domain/model/
@@ -139,7 +142,11 @@ pic-to-top/
 │   │       │       ├── Theme.kt               # System bar & theme styling
 │   │       │       └── Type.kt                # Typography tokens
 │   │       └── util/
-│   │           └── FormatUtils.kt             # Shared file size and date formatting utilities
+│   │       │   └── FormatUtils.kt             # Shared file size and date formatting utilities
+│   ├── src/test/java/com/pictotop/
+│   │   ├── data/MediaRepositoryTempNameTest.kt # Unit tests for temporary bump filename generation
+│   │   ├── ui/home/HomeViewModelGroupingTest.kt # Unit tests for 30-minute recency grouping
+│   │   └── util/FormatUtilsTest.kt            # Unit tests for size and date formatting
 │   └── build.gradle.kts                       # App module configuration
 ├── .github/workflows/
 │   └── build-apk.yml                          # GitHub Actions cloud APK compiler
@@ -147,6 +154,7 @@ pic-to-top/
 │   ├── libs.versions.toml                     # Version catalog
 │   └── wrapper/
 │       └── gradle-wrapper.properties
+├── AGENTS.md                                  # AI agent development guidelines & invariants
 ├── build.gradle.kts                           # Root Gradle configuration
 ├── settings.gradle.kts                        # Plugin management & project include
 ├── DEVELOPMENT.md                             # This developer & AI guide
@@ -157,12 +165,18 @@ pic-to-top/
 
 ## 4. Building and Testing
 
-### Build via Command Line
+### Build via Command Line (or Android Studio)
 ```bash
-./gradlew assembleDebug
+gradle assembleDebug
 ```
 Output location:
 `app/build/outputs/apk/debug/app-debug.apk`
+
+### Run Unit Tests
+```bash
+gradle testDebugUnitTest
+```
+Note: On Windows, keep the project in an ASCII-only path if running `testDebugUnitTest` via Gradle's forked `TestWorker`.
 
 ### Cloud Build (GitHub Actions)
 Triggered automatically on pushes to `master`/`main` or manually via the GitHub Actions tab.
