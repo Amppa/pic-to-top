@@ -1,7 +1,10 @@
 package com.pictotop.ui.settings
 
+import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.activity.compose.BackHandler
-import androidx.compose.material3.OutlinedTextField
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -55,8 +58,17 @@ fun SettingsScreen(
     val settings by viewModel.settings.collectAsState()
     var showTimeStrategyDialog by remember { mutableStateOf(false) }
     var showRenameStrategyDialog by remember { mutableStateOf(false) }
-    var showAlbumNameDialog by remember { mutableStateOf(false) }
-    var albumNameInput by remember(settings.albumName) { mutableStateOf(settings.albumName) }
+
+    val folderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val extractedName = extractAlbumNameFromTreeUri(uri)
+            if (!extractedName.isNullOrBlank()) {
+                viewModel.setAlbumName(extractedName)
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -91,20 +103,19 @@ fun SettingsScreen(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
                     .clickable {
-                        albumNameInput = settings.albumName
-                        showAlbumNameDialog = true
+                        folderPickerLauncher.launch(null)
                     }
                     .padding(horizontal = 4.dp, vertical = 8.dp)
             ) {
                 Text(
-                    text = "相簿名稱",
+                    text = "相簿路徑",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Pictures/${settings.albumName}（點擊修改）",
+                    text = "Pictures/${settings.albumName}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -293,49 +304,33 @@ fun SettingsScreen(
                     }
                 )
             }
-
-            if (showAlbumNameDialog) {
-                AlertDialog(
-                    onDismissRequest = { showAlbumNameDialog = false },
-                    title = { Text("設定相簿名稱", fontWeight = FontWeight.Bold) },
-                    text = {
-                        Column {
-                            Text(
-                                text = "表情包將儲存於公開相片目錄：Pictures/<相簿名稱>",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(modifier = Modifier.height(12.dp))
-                            OutlinedTextField(
-                                value = albumNameInput,
-                                onValueChange = { albumNameInput = it },
-                                label = { Text("相簿名稱") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    },
-                    confirmButton = {
-                        TextButton(
-                            onClick = {
-                                viewModel.setAlbumName(albumNameInput.trim().ifEmpty { "PicToTop" })
-                                showAlbumNameDialog = false
-                            }
-                        ) {
-                            Text("儲存")
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { showAlbumNameDialog = false }) {
-                            Text("取消")
-                        }
-                    }
-                )
-            }
         }
     }
 }
 
+private fun extractAlbumNameFromTreeUri(treeUri: Uri): String? {
+    val docId = try {
+        DocumentsContract.getTreeDocumentId(treeUri)
+    } catch (_: Exception) {
+        treeUri.lastPathSegment
+    } ?: return null
+
+    val pathPart = if (docId.contains(":")) {
+        docId.substringAfter(":")
+    } else {
+        docId
+    }.trim('/')
+
+    if (pathPart.isBlank()) return null
+
+    val albumPath = if (pathPart.startsWith("Pictures/", ignoreCase = true)) {
+        pathPart.substring("Pictures/".length).trim('/')
+    } else {
+        pathPart.substringAfterLast('/').trim('/')
+    }
+
+    return albumPath.ifEmpty { null }
+}
 
 @Composable
 private fun DialogCheckboxRow(
