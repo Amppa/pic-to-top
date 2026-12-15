@@ -140,6 +140,62 @@ class MediaRepository(
     }
 
     /**
+     * Inspect non-image entries (e.g. videos) in an empty album directory so the UI
+     * can explain why no supported images appear. Only invoked when loadAlbumImages returns empty.
+     */
+    suspend fun inspectEmptyAlbum(albumPath: String): EmptyAlbumDiagnostics = withContext(Dispatchers.IO) {
+        val relPath = AlbumPathUtils.toMediaStoreRelativePath(albumPath)
+        val projection = arrayOf(
+            MediaStore.Files.FileColumns.MEDIA_TYPE,
+            MediaStore.Files.FileColumns.SIZE
+        )
+
+        val selection: String
+        val selectionArgs: Array<String>
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            selection = "${MediaStore.Files.FileColumns.RELATIVE_PATH} LIKE ? AND ${MediaStore.Files.FileColumns.MEDIA_TYPE} != ?"
+            selectionArgs = arrayOf("$relPath%", MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString())
+        } else {
+            selection = "${MediaStore.Files.FileColumns.DATA} LIKE ? AND ${MediaStore.Files.FileColumns.MEDIA_TYPE} != ?"
+            selectionArgs = arrayOf("%/$relPath%", MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString())
+        }
+
+        var nonImageCnt = 0
+        var videoCnt = 0
+
+        try {
+            contentResolver.query(
+                MediaStore.Files.getContentUri("external"),
+                projection,
+                selection,
+                selectionArgs,
+                null
+            )?.use { cursor ->
+                val typeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.MEDIA_TYPE)
+                val sizeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.SIZE)
+
+                while (cursor.moveToNext()) {
+                    val size = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L
+                    if (size <= 0L) continue // Exclude directory entries and 0-byte .nomedia markers
+
+                    val mediaType = if (typeCol >= 0) cursor.getInt(typeCol) else MediaStore.Files.FileColumns.MEDIA_TYPE_NONE
+                    if (mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE) continue
+
+                    nonImageCnt++
+                    if (mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO) {
+                        videoCnt++
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+
+        EmptyAlbumDiagnostics(
+            nonImageFileCount = nonImageCnt,
+            videoFileCount = videoCnt
+        )
+    }
+
+    /**
      * Bump multiple images to the latest timestamp in the dedicated album directory.
      * Each image receives an incremental timestamp offset (+1 second) to guarantee strict order.
      */
@@ -733,4 +789,9 @@ data class BumpResult(
     val rollbackFailures: List<Uri> = emptyList(),
     val writePermissionRequiredUris: List<Uri> = emptyList(),
     val failedBumpCount: Int = 0
+)
+
+data class EmptyAlbumDiagnostics(
+    val nonImageFileCount: Int = 0,
+    val videoFileCount: Int = 0
 )

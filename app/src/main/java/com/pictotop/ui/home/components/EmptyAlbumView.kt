@@ -11,18 +11,26 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,17 +38,80 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pictotop.data.EmptyAlbumDiagnostics
+
+enum class MediaPermissionState {
+    GRANTED_FULL,
+    GRANTED_PARTIAL,
+    DENIED
+}
+
+internal const val SUPPORTED_IMAGE_FORMATS_TEXT = "JPG、PNG、GIF、WebP、HEIC"
+
+internal fun buildEmptyAlbumSubtitle(
+    permissionState: MediaPermissionState,
+    diagnostics: EmptyAlbumDiagnostics
+): String? {
+    return when (permissionState) {
+        MediaPermissionState.DENIED -> null
+        MediaPermissionState.GRANTED_PARTIAL ->
+            "目前僅授予「部分相片」權限，此目錄照片可能尚未授權顯示"
+        MediaPermissionState.GRANTED_FULL -> {
+            if (diagnostics.nonImageFileCount > 0) {
+                val nonImg = diagnostics.nonImageFileCount
+                val videos = diagnostics.videoFileCount
+                when {
+                    videos == nonImg -> "內含 ${videos} 個影片檔，不支援影片格式"
+                    videos > 0 -> "內含 ${nonImg} 個非圖片檔案（含 ${videos} 個影片）"
+                    else -> "內含 ${nonImg} 個非圖片檔案，不支援此格式"
+                }
+            } else {
+                null
+            }
+        }
+    }
+}
+
+internal fun buildEmptyAlbumHelpDetails(
+    permissionState: MediaPermissionState,
+    diagnostics: EmptyAlbumDiagnostics
+): String {
+    return buildString {
+        if (diagnostics.nonImageFileCount > 0) {
+            val nonImg = diagnostics.nonImageFileCount
+            val videos = diagnostics.videoFileCount
+            val fileDesc = when {
+                videos == nonImg -> "${videos} 個影片檔"
+                videos > 0 -> "${nonImg} 個非圖片檔案（含 ${videos} 個影片）"
+                else -> "${nonImg} 個非圖片檔案"
+            }
+            append("偵測到此目錄內有 $fileDesc。\n\n")
+        }
+        if (permissionState == MediaPermissionState.GRANTED_PARTIAL) {
+            append("目前僅授予部分相片權限，建議開啟完整權限。\n\n")
+        }
+        append("請檢查以下項目：\n")
+        append("• 支援格式：$SUPPORTED_IMAGE_FORMATS_TEXT（不含影片）\n")
+        append("• 確認目錄非空，且照片不在外接 SD 卡\n")
+        append("• 確認已授予完整相片讀取權限\n")
+        append("• 若剛新增檔案，請點右上角重新整理")
+    }
+}
 
 @Composable
 fun EmptyAlbumView(
     albumPath: String,
-    hasPermission: Boolean,
+    permissionState: MediaPermissionState,
+    diagnostics: EmptyAlbumDiagnostics = EmptyAlbumDiagnostics(),
     onRequestPermission: () -> Unit,
     onOpenFileManager: () -> Unit
 ) {
+    var showHelpDialog by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -62,7 +133,7 @@ fun EmptyAlbumView(
 
         Spacer(modifier = Modifier.height(20.dp))
 
-        if (!hasPermission) {
+        if (permissionState == MediaPermissionState.DENIED) {
             Text(
                 text = "尚未授予相簿讀取權限",
                 style = MaterialTheme.typography.titleMedium,
@@ -106,38 +177,88 @@ fun EmptyAlbumView(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("從外部加入新梗圖", fontWeight = FontWeight.Medium)
             }
-        } else {
+
+            Spacer(modifier = Modifier.height(16.dp))
+
             Text(
-                text = "$albumPath 目錄尚無圖片",
+                text = "支援格式：$SUPPORTED_IMAGE_FORMATS_TEXT（不含影片）",
+                style = MaterialTheme.typography.bodySmall,
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+        } else {
+            val subtitle = buildEmptyAlbumSubtitle(permissionState, diagnostics)
+
+            Text(
+                text = "$albumPath 尚無圖片",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onBackground
+                color = MaterialTheme.colorScheme.onBackground,
+                textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(8.dp))
+            if (subtitle != null) {
+                Spacer(modifier = Modifier.height(8.dp))
 
-            Text(
-                text = "此處會自動顯示您過去使用與置頂過的所有梗圖。\n點擊右下角 [+] 按鈕，即可從手機其他目錄\n選取圖片加入並推進時序！",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                lineHeight = 20.sp
-            )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    lineHeight = 20.sp
+                )
+            }
 
-            Spacer(modifier = Modifier.height(28.dp))
+            if (permissionState == MediaPermissionState.GRANTED_PARTIAL) {
+                Spacer(modifier = Modifier.height(20.dp))
 
-            Button(
-                onClick = onOpenFileManager,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("加入第一張梗圖", fontWeight = FontWeight.Medium)
+                OutlinedButton(
+                    onClick = onRequestPermission,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    Text("授予完整相片權限", fontWeight = FontWeight.Medium)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            TextButton(onClick = { showHelpDialog = true }) {
+                Text(
+                    text = "看不到照片？查看說明",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
             }
         }
+    }
+
+    if (showHelpDialog) {
+        AlertDialog(
+            onDismissRequest = { showHelpDialog = false },
+            title = {
+                Text(
+                    text = "看不到照片？",
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleLarge
+                )
+            },
+            text = {
+                Text(
+                    text = buildEmptyAlbumHelpDetails(permissionState, diagnostics),
+                    style = MaterialTheme.typography.bodyMedium,
+                    lineHeight = 22.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showHelpDialog = false }) {
+                    Text("知道了", fontWeight = FontWeight.Bold)
+                }
+            }
+        )
     }
 }

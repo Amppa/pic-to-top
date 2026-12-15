@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.pictotop.data.BumpResult
+import com.pictotop.data.EmptyAlbumDiagnostics
 import com.pictotop.data.MediaRepository
 import com.pictotop.data.SettingsRepository
 import com.pictotop.domain.model.AlbumSettings
@@ -47,6 +48,7 @@ data class HomeUiState(
     val pendingRenameAction: Pair<Uri, String>? = null,
     val pendingBumpItems: List<ImageItem>? = null,
     val pendingCollision: DuplicateCollisionInfo? = null,
+    val emptyAlbumDiagnostics: EmptyAlbumDiagnostics = EmptyAlbumDiagnostics(),
     val lastRefreshedAt: Long = System.currentTimeMillis()
 )
 
@@ -79,6 +81,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         loadAlbumJob = viewModelScope.launch {
             try {
                 val items = mediaRepository.loadAlbumImages(albumPath)
+                val diagnostics = if (items.isEmpty()) {
+                    mediaRepository.inspectEmptyAlbum(albumPath)
+                } else {
+                    EmptyAlbumDiagnostics()
+                }
                 val refreshedAt = System.currentTimeMillis()
                 val entries = buildGridEntries(items, refreshedAt)
                 _uiState.update {
@@ -87,6 +94,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         gridEntries = entries,
                         checkedItemUris = emptySet(),
                         isMultiSelectMode = false,
+                        emptyAlbumDiagnostics = diagnostics,
                         lastRefreshedAt = refreshedAt,
                         statusMessage = if (showFeedback) "相簿已更新" else it.statusMessage
                     )

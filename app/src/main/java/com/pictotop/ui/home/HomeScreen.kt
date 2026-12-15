@@ -44,6 +44,7 @@ import com.pictotop.ui.home.components.ExternalDeleteDialog
 import com.pictotop.ui.home.components.FloatingStatusCapsule
 import com.pictotop.ui.home.components.HomeTopBar
 import com.pictotop.ui.home.components.ImagePreviewDialog
+import com.pictotop.ui.home.components.MediaPermissionState
 import com.pictotop.ui.home.components.MemePhotoGrid
 import com.pictotop.ui.home.components.RenameDialog
 import kotlinx.coroutines.delay
@@ -56,7 +57,7 @@ fun HomeScreen(
     val uiState by viewModel.uiState.collectAsState()
     val settings by viewModel.settings.collectAsState()
     val context = LocalContext.current
-    var hasPermission by remember { mutableStateOf(checkMediaPermission(context)) }
+    var permissionState by remember { mutableStateOf(checkMediaPermissionState(context)) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameInputName by remember { mutableStateOf("") }
@@ -70,16 +71,15 @@ fun HomeScreen(
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { permissions ->
-        val granted = permissions.values.any { it }
-        hasPermission = granted
-        if (granted) {
+    ) { _ ->
+        permissionState = checkMediaPermissionState(context)
+        if (permissionState != MediaPermissionState.DENIED) {
             viewModel.loadAlbumImages()
         }
     }
 
     LaunchedEffect(Unit) {
-        if (!checkMediaPermission(context)) {
+        if (checkMediaPermissionState(context) == MediaPermissionState.DENIED) {
             permissionLauncher.launch(getRequiredPermissions())
         }
     }
@@ -109,7 +109,9 @@ fun HomeScreen(
                 onDeleteClick = { showDeleteConfirmDialog = true },
                 onBumpClick = { viewModel.bumpCheckedItems() },
                 onRefreshClick = {
-                    if (!checkMediaPermission(context)) {
+                    val currentPerm = checkMediaPermissionState(context)
+                    permissionState = currentPerm
+                    if (currentPerm == MediaPermissionState.DENIED) {
                         permissionLauncher.launch(getRequiredPermissions())
                     } else {
                         viewModel.loadAlbumImages(showFeedback = true)
@@ -148,7 +150,8 @@ fun HomeScreen(
                     // Empty state: target album is currently empty or awaiting permission
                     EmptyAlbumView(
                         albumPath = settings.albumPath,
-                        hasPermission = hasPermission,
+                        permissionState = permissionState,
+                        diagnostics = uiState.emptyAlbumDiagnostics,
                         onRequestPermission = {
                             permissionLauncher.launch(getRequiredPermissions())
                         },
@@ -296,14 +299,27 @@ fun HomeScreen(
 }
 
 
-private fun checkMediaPermission(context: Context): Boolean {
+private fun checkMediaPermissionState(context: Context): MediaPermissionState {
     return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
+        when {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ->
+                MediaPermissionState.GRANTED_FULL
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED ->
+                MediaPermissionState.GRANTED_PARTIAL
+            else -> MediaPermissionState.DENIED
+        }
     } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED) {
+            MediaPermissionState.GRANTED_FULL
+        } else {
+            MediaPermissionState.DENIED
+        }
     } else {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) {
+            MediaPermissionState.GRANTED_FULL
+        } else {
+            MediaPermissionState.DENIED
+        }
     }
 }
 
