@@ -4,7 +4,7 @@ Guidelines for AI coding agents and contributors working on **PicToTop**.
 
 ## 1. Project Overview & Architecture
 
-PicToTop is an Android Kotlin + Jetpack Compose app (`minSdk = 24`, `compileSdk = 34`, `targetSdk = 34`, JDK 17, Gradle 8.6) that bumps memes to the top of the device photo gallery by updating MediaStore timestamps inside `Pictures/<albumName>/`.
+PicToTop is an Android Kotlin + Jetpack Compose app (`minSdk = 24`, `compileSdk = 34`, `targetSdk = 34`, JDK 17, Gradle 8.13) that bumps memes to the top of the device photo gallery by updating MediaStore timestamps inside `Pictures/<albumName>/`.
 
 Architecture follows **Clean Architecture + MVVM / UDF**:
 - **UI Layer (`ui/`)**: Compose screens (`HomeScreen`, `SettingsScreen`) and components (`MemePhotoGrid` using `AndroidView` + `RecyclerView` for 120Hz scrolling, `ImagePreviewDialog`, `DuplicateImportDialog`).
@@ -28,7 +28,7 @@ Do NOT break these rules when modifying media logic:
 
 - Build Debug APK:
   - In Android Studio / Gradle: `:app:assembleDebug`
-  - CLI (when Gradle 8.6 is installed): `gradle assembleDebug`
+  - CLI (when Gradle 8.13 is installed): `gradle assembleDebug`
   - Output: `app/build/outputs/apk/debug/app-debug.apk`
 - Run JVM Unit Tests:
   - `:app:testDebugUnitTest` (or `gradle testDebugUnitTest`)
