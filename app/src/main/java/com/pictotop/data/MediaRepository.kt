@@ -231,18 +231,6 @@ class MediaRepository(
         )
     }
 
-    internal fun buildTempDisplayName(originalName: String, timestampMillis: Long): String {
-        val dotIdx = originalName.lastIndexOf('.')
-        val tmpSuffix = "_pictotop_tmp_$timestampMillis"
-        return if (dotIdx > 0 && dotIdx < originalName.length - 1) {
-            val baseName = originalName.substring(0, dotIdx)
-            val ext = originalName.substring(dotIdx)
-            "$baseName$tmpSuffix$ext"
-        } else {
-            "$originalName$tmpSuffix"
-        }
-    }
-
     private fun renameDisplayNameInPlace(uri: Uri, newName: String): Boolean {
         val targetUri = toMediaStoreUri(uri) ?: uri
         return try {
@@ -617,6 +605,20 @@ class MediaRepository(
         return mimeType == "image/jpeg" ||
                 displayName.endsWith(".jpg", ignoreCase = true) ||
                 displayName.endsWith(".jpeg", ignoreCase = true)
+    }
+
+    companion object {
+        internal fun buildTempDisplayName(originalName: String, timestampMillis: Long): String {
+            val dotIdx = originalName.lastIndexOf('.')
+            val tmpSuffix = "_pictotop_tmp_$timestampMillis"
+            return if (dotIdx > 0 && dotIdx < originalName.length - 1) {
+                val baseName = originalName.substring(0, dotIdx)
+                val ext = originalName.substring(dotIdx)
+                "$baseName$tmpSuffix$ext"
+            } else {
+                "$originalName$tmpSuffix"
+            }
+        }
     }
 }
 

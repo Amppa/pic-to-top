@@ -18,3 +18,36 @@ sealed class GridEntry {
         override val id: String = item.uriString
     ) : GridEntry()
 }
+
+internal fun <T> partitionByRecency(
+    items: List<T>,
+    lastRefreshedAtMs: Long,
+    thresholdSeconds: Long = RECENT_THRESHOLD_SECONDS,
+    dateModifiedSec: (T) -> Long
+): Pair<List<T>, List<T>> {
+    if (items.isEmpty()) return Pair(emptyList(), emptyList())
+    val threshold = (lastRefreshedAtMs / 1000L) - thresholdSeconds
+    val recent = items.filter { dateModifiedSec(it) >= threshold }
+    val older = items.filter { dateModifiedSec(it) < threshold }
+    return Pair(recent, older)
+}
+
+internal fun buildGridEntries(items: List<ImageItem>, lastRefreshedAt: Long): List<GridEntry> {
+    if (items.isEmpty()) return emptyList()
+    val (recent, older) = partitionByRecency(items, lastRefreshedAt) { it.dateModified }
+
+    val entries = mutableListOf<GridEntry>()
+    if (recent.isNotEmpty()) {
+        entries.add(GridEntry.Header(title = "30分鐘以內照片", count = recent.size, id = "header_recent"))
+        recent.forEach { item ->
+            entries.add(GridEntry.Photo(item = item))
+        }
+    }
+    if (older.isNotEmpty()) {
+        entries.add(GridEntry.Header(title = "30分鐘以前的照片", count = older.size, id = "header_older"))
+        older.forEach { item ->
+            entries.add(GridEntry.Photo(item = item))
+        }
+    }
+    return entries
+}
