@@ -18,7 +18,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -40,6 +42,7 @@ data class HomeUiState(
     val gridEntries: List<GridEntry> = emptyList(),
     val checkedItemUris: Set<Uri> = emptySet(),
     val isMultiSelectMode: Boolean = false,
+    val isLoadingAlbum: Boolean = false,
     val isProcessing: Boolean = false,
     val statusMessage: String? = null,
     val externalUrisToAskDelete: List<Uri>? = null,
@@ -68,6 +71,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
     private var loadAlbumJob: Job? = null
+    private var loadedAlbumPath: String? = null
 
     init {
         viewModelScope.launch {
@@ -77,9 +81,14 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
-            settings.collect { currentSettings ->
-                loadAlbumImages(currentSettings.albumPath)
-            }
+            settingsRepository.settingsFlow
+                .map { it.albumPath }
+                .distinctUntilChanged()
+                .collect { newPath ->
+                    val isPathSwitch = loadedAlbumPath != null &&
+                        !loadedAlbumPath.equals(newPath, ignoreCase = true)
+                    loadAlbumImages(albumPath = newPath, clearBeforeLoad = isPathSwitch)
+                }
         }
     }
 
@@ -90,9 +99,24 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun loadAlbumImages(albumPath: String = settings.value.albumPath, showFeedback: Boolean = false) {
+    fun loadAlbumImages(
+        albumPath: String = settings.value.albumPath,
+        showFeedback: Boolean = false,
+        clearBeforeLoad: Boolean = false
+    ) {
         loadAlbumJob?.cancel()
         loadAlbumJob = viewModelScope.launch {
+            if (clearBeforeLoad) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingAlbum = true,
+                        albumItems = emptyList(),
+                        gridEntries = emptyList(),
+                        checkedItemUris = emptySet(),
+                        isMultiSelectMode = false
+                    )
+                }
+            }
             try {
                 val items = mediaRepository.loadAlbumImages(albumPath)
                 val diagnostics = if (items.isEmpty()) {
@@ -102,8 +126,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val refreshedAt = System.currentTimeMillis()
                 val entries = buildGridEntries(items, refreshedAt)
+                loadedAlbumPath = albumPath
                 _uiState.update {
                     it.copy(
+                        isLoadingAlbum = false,
                         albumItems = items,
                         gridEntries = entries,
                         checkedItemUris = emptySet(),
@@ -117,6 +143,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 throw e
             } catch (e: Exception) {
                 Log.w("HomeViewModel", "Failed to load album images", e)
+                _uiState.update { it.copy(isLoadingAlbum = false) }
             }
         }
     }

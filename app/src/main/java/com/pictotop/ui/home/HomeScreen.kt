@@ -147,7 +147,14 @@ fun HomeScreen(
                 .padding(innerPadding)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                if (uiState.albumItems.isEmpty()) {
+                if (uiState.isLoadingAlbum) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    }
+                } else if (uiState.albumItems.isEmpty()) {
                     // Empty state: target album is currently empty or awaiting permission
                     EmptyAlbumView(
                         albumPath = settings.albumPath,

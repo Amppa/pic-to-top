@@ -10,6 +10,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.pictotop.domain.model.AlbumSettings
 import com.pictotop.util.AlbumPathUtils
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "pictotop_settings")
@@ -75,6 +76,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun updateAlbumPath(path: String): Boolean {
         val normalized = AlbumPathUtils.normalizeSupportedPath(path) ?: return false
+        val currentPath = settingsFlow.first().albumPath
+        if (normalized.equals(currentPath, ignoreCase = true)) {
+            return false
+        }
         context.dataStore.edit { preferences ->
             preferences[PreferencesKeys.ALBUM_PATH] = normalized
         }

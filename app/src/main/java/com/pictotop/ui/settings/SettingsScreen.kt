@@ -33,10 +33,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +62,13 @@ fun SettingsScreen(
     var showTimeStrategyDialog by remember { mutableStateOf(false) }
     var showRenameStrategyDialog by remember { mutableStateOf(false) }
     var showUnsupportedFolderDialog by remember { mutableStateOf(false) }
+    val currentOnNavigateBack by rememberUpdatedState(onNavigateBack)
+
+    LaunchedEffect(viewModel) {
+        viewModel.pathChangedEvent.collect {
+            currentOnNavigateBack()
+        }
+    }
 
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()

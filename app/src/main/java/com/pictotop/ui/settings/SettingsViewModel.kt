@@ -5,8 +5,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.pictotop.data.SettingsRepository
 import com.pictotop.domain.model.AlbumSettings
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -19,6 +22,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = AlbumSettings()
     )
+
+    private val _pathChangedEvent = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val pathChangedEvent: SharedFlow<Unit> = _pathChangedEvent.asSharedFlow()
 
     /**
      * Helper to verify if at least one checkbox remains checked.
@@ -60,7 +66,12 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setAlbumPath(path: String) {
-        viewModelScope.launch { settingsRepository.updateAlbumPath(path) }
+        viewModelScope.launch {
+            val changed = settingsRepository.updateAlbumPath(path)
+            if (changed) {
+                _pathChangedEvent.tryEmit(Unit)
+            }
+        }
     }
 
     fun setSilentRename(enabled: Boolean) {
