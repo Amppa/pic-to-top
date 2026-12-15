@@ -46,7 +46,12 @@ enum class MediaPermissionState {
     DENIED
 }
 
-internal const val SUPPORTED_IMAGE_FORMATS_TEXT = "JPG、PNG、GIF、WebP、HEIC"
+internal const val SUPPORTED_IMAGE_FORMATS_TEXT = "JPG / PNG / GIF / WebP / HEIC"
+
+internal data class EmptyAlbumHelpContent(
+    val leadNotice: String?,
+    val checklist: List<String>
+)
 
 internal fun buildEmptyAlbumSubtitle(
     permissionState: MediaPermissionState,
@@ -72,30 +77,36 @@ internal fun buildEmptyAlbumSubtitle(
     }
 }
 
-internal fun buildEmptyAlbumHelpDetails(
+internal fun buildEmptyAlbumHelpContent(
     permissionState: MediaPermissionState,
     diagnostics: EmptyAlbumDiagnostics
-): String {
-    return buildString {
-        if (diagnostics.nonImageFileCount > 0) {
-            val nonImg = diagnostics.nonImageFileCount
-            val videos = diagnostics.videoFileCount
-            val fileDesc = when {
-                videos == nonImg -> "${videos} 個影片檔"
-                videos > 0 -> "${nonImg} 個非圖片檔案（含 ${videos} 個影片）"
-                else -> "${nonImg} 個非圖片檔案"
-            }
-            append("偵測到此目錄內有 $fileDesc。\n\n")
+): EmptyAlbumHelpContent {
+    val notices = mutableListOf<String>()
+    if (diagnostics.nonImageFileCount > 0) {
+        val nonImg = diagnostics.nonImageFileCount
+        val videos = diagnostics.videoFileCount
+        val fileDesc = when {
+            videos == nonImg -> "${videos} 個影片檔"
+            videos > 0 -> "${nonImg} 個非圖片檔案（含 ${videos} 個影片）"
+            else -> "${nonImg} 個非圖片檔案"
         }
-        if (permissionState == MediaPermissionState.GRANTED_PARTIAL) {
-            append("目前僅授予部分相片權限，建議開啟完整權限。\n\n")
-        }
-        append("請檢查以下項目：\n")
-        append("• 支援格式：$SUPPORTED_IMAGE_FORMATS_TEXT（不含影片）\n")
-        append("• 確認目錄非空，且照片不在外接 SD 卡\n")
-        append("• 確認已授予完整相片讀取權限\n")
-        append("• 若剛新增檔案，請點右上角重新整理")
+        notices.add("此資料夾內有 $fileDesc。")
     }
+    if (permissionState == MediaPermissionState.GRANTED_PARTIAL) {
+        notices.add("目前僅授予部分相片權限，建議開啟完整權限。")
+    }
+
+    val checklist = listOf(
+        "僅支援圖片（$SUPPORTED_IMAGE_FORMATS_TEXT），不含影片",
+        "照片需位於手機內部空間（暫不支援 SD 卡）",
+        "已開啟相片讀取權限",
+        "剛新增照片可點右上角重新整理"
+    )
+
+    return EmptyAlbumHelpContent(
+        leadNotice = notices.takeIf { it.isNotEmpty() }?.joinToString("\n"),
+        checklist = checklist
+    )
 }
 
 @Composable
@@ -238,6 +249,7 @@ fun EmptyAlbumView(
     }
 
     if (showHelpDialog) {
+        val helpContent = buildEmptyAlbumHelpContent(permissionState, diagnostics)
         AlertDialog(
             onDismissRequest = { showHelpDialog = false },
             title = {
@@ -248,11 +260,27 @@ fun EmptyAlbumView(
                 )
             },
             text = {
-                Text(
-                    text = buildEmptyAlbumHelpDetails(permissionState, diagnostics),
-                    style = MaterialTheme.typography.bodyMedium,
-                    lineHeight = 22.sp
-                )
+                Column {
+                    if (helpContent.leadNotice != null) {
+                        Text(
+                            text = helpContent.leadNotice,
+                            style = MaterialTheme.typography.bodyMedium,
+                            lineHeight = 20.sp
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
+                    Text(
+                        text = "請檢查以下項目：",
+                        style = MaterialTheme.typography.bodyMedium,
+                        lineHeight = 20.sp
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        helpContent.checklist.forEach { item ->
+                            BulletListItem(item)
+                        }
+                    }
+                }
             },
             confirmButton = {
                 TextButton(onClick = { showHelpDialog = false }) {

@@ -1,9 +1,9 @@
 package com.pictotop.ui.home.components
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -157,6 +157,24 @@ fun ExternalDeleteDialog(
 }
 
 @Composable
+internal fun BulletListItem(text: String) {
+    Row(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = "•",
+            style = MaterialTheme.typography.bodyMedium,
+            lineHeight = 20.sp,
+            modifier = Modifier.padding(end = 8.dp)
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyMedium,
+            lineHeight = 20.sp,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
 fun OnboardingDialog(
     onDismiss: () -> Unit
 ) {
@@ -169,20 +187,11 @@ fun OnboardingDialog(
             )
         },
         text = {
-            Column {
-                Text(
-                    text = "此處會顯示目前相簿裡的照片，並依時間排序。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    lineHeight = 20.sp
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = "• 點選照片可預覽與置頂，長按可多選批次置頂\n" +
-                        "• 點擊右下角 [+] 可從其他目錄匯入圖片\n" +
-                        "• 右上角設定可切換相簿路徑（支援 Pictures、DCIM、Download）",
-                    style = MaterialTheme.typography.bodyMedium,
-                    lineHeight = 20.sp
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                BulletListItem("整理你的梗圖資料夾")
+                BulletListItem("點選右下角 + 可從其他資料夾匯入圖片")
+                BulletListItem("一鍵抽換圖片順序")
+                BulletListItem("可複選、刪除、分類（開發中）")
             }
         },
         confirmButton = {
