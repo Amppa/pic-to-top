@@ -38,16 +38,18 @@ internal fun buildGridEntries(items: List<ImageItem>, lastRefreshedAt: Long): Li
 
     val entries = mutableListOf<GridEntry>()
     if (recent.isNotEmpty()) {
-        entries.add(GridEntry.Header(title = "30分鐘以內照片", count = recent.size, id = "header_recent"))
+        entries.add(GridEntry.Header(title = "30 分鐘內", count = recent.size, id = "header_recent"))
         recent.forEach { item ->
             entries.add(GridEntry.Photo(item = item))
         }
     }
     if (older.isNotEmpty()) {
-        entries.add(GridEntry.Header(title = "30分鐘以前的照片", count = older.size, id = "header_older"))
+        entries.add(GridEntry.Header(title = "較早以前", count = older.size, id = "header_older"))
         older.forEach { item ->
             entries.add(GridEntry.Photo(item = item))
         }
     }
     return entries
 }
+
+internal fun formatSectionHeader(title: String, count: Int): String = "$title ($count)"

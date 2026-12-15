@@ -2,6 +2,7 @@ package com.pictotop.ui.home.components
 
 import android.content.Context
 import android.graphics.Color as AndroidColor
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.util.TypedValue
@@ -30,6 +31,7 @@ import coil.size.Scale
 import com.pictotop.R
 import com.pictotop.domain.model.ImageItem
 import com.pictotop.ui.home.GridEntry
+import com.pictotop.ui.home.formatSectionHeader
 
 private const val VIEW_TYPE_HEADER = 0
 private const val VIEW_TYPE_PHOTO = 1
@@ -223,32 +225,27 @@ private class MemeGridAdapter(
         return LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            val pad = dpToPx(ctx, 8)
-            setPadding(pad, pad, pad, pad)
+            val horizontalPad = dpToPx(ctx, 8)
+            setPadding(horizontalPad, dpToPx(ctx, 12), horizontalPad, dpToPx(ctx, 6))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
 
-            val line1 = View(ctx).apply {
-                setBackgroundColor(AndroidColor.parseColor("#2D2D2D"))
-                layoutParams = LinearLayout.LayoutParams(0, dpToPx(ctx, 1), 1f)
-            }
             val titleText = TextView(ctx).apply {
                 id = R.id.header_title
                 setTextColor(primaryColorArgb)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                val textPad = dpToPx(ctx, 12)
-                setPadding(textPad, 0, textPad, 0)
+                setTypeface(null, Typeface.BOLD)
+                setPadding(dpToPx(ctx, 2), 0, dpToPx(ctx, 10), 0)
             }
-            val line2 = View(ctx).apply {
+            val trailingLine = View(ctx).apply {
                 setBackgroundColor(AndroidColor.parseColor("#2D2D2D"))
                 layoutParams = LinearLayout.LayoutParams(0, dpToPx(ctx, 1), 1f)
             }
 
-            addView(line1)
             addView(titleText)
-            addView(line2)
+            addView(trailingLine)
         }
     }
 
@@ -309,7 +306,7 @@ private class MemeGridAdapter(
     class HeaderViewHolder(view: View) : RecyclerView.ViewHolder(view) {
         private val titleTextView: TextView = view.findViewById(R.id.header_title)
         fun bind(header: GridEntry.Header) {
-            titleTextView.text = header.title
+            titleTextView.text = formatSectionHeader(header.title, header.count)
         }
     }
 

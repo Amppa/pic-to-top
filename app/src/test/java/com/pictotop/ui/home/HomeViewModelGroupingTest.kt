@@ -52,4 +52,10 @@ class HomeViewModelGroupingTest {
         assertTrue(recent.isEmpty())
         assertTrue(older.isEmpty())
     }
+
+    @Test
+    fun formatSectionHeader_appendsItemCount() {
+        assertEquals("30 分鐘內 (3)", formatSectionHeader("30 分鐘內", 3))
+        assertEquals("較早以前 (41)", formatSectionHeader("較早以前", 41))
+    }
 }
