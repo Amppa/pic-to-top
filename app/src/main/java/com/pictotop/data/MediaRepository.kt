@@ -5,6 +5,7 @@ import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -15,11 +16,14 @@ import androidx.exifinterface.media.ExifInterface
 import com.pictotop.domain.model.AlbumSettings
 import com.pictotop.domain.model.ImageItem
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.coroutines.resume
 
 private const val TAG = "MediaRepository"
 
@@ -280,7 +284,7 @@ class MediaRepository(
         return ReplaceOutcome.Success(newUri)
     }
 
-    private fun updateImageInPlace(
+    private suspend fun updateImageInPlace(
         uri: Uri,
         displayName: String,
         timestampSec: Long,
@@ -289,59 +293,123 @@ class MediaRepository(
     ): InPlaceUpdateOutcome {
         val targetUri = toMediaStoreUri(uri) ?: uri
         val mimeType = contentResolver.getType(targetUri) ?: uriResolver.inferMimeType(displayName)
-        // Exclude DATE_ADDED for in-place updates; it is read-only on Android 10+ MediaStore
-        val values = ContentValues().apply {
-            if (settings.overrideDateModified) {
-                put(MediaStore.Images.Media.DATE_MODIFIED, timestampSec)
+
+        // Probe write access upfront on Android 10+ because MediaProvider ignores DATE_MODIFIED mutations
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                contentResolver.openFileDescriptor(targetUri, "rw")?.use { }
+            } catch (e: SecurityException) {
+                Log.w(TAG, "updateImageInPlace: SecurityException for ${sanitizeUri(targetUri)}", e)
+                return InPlaceUpdateOutcome.PERMISSION_DENIED
+            } catch (e: Exception) {
+                Log.w(TAG, "updateImageInPlace: Write probe failed for ${sanitizeUri(targetUri)}", e)
             }
-            if (settings.overrideDateTaken) {
+        }
+
+        var updatedAny = false
+
+        // Update EXIF before touching file mtime so EXIF save does not alter the exact batch offset
+        if (settings.overrideExif && isExifEligible(mimeType, displayName)) {
+            try {
+                if (tryUpdateExif(targetUri, timestampMillis)) {
+                    updatedAny = true
+                }
+            } catch (e: SecurityException) {
+                Log.w(TAG, "updateImageInPlace: EXIF SecurityException for ${sanitizeUri(targetUri)}", e)
+                return InPlaceUpdateOutcome.PERMISSION_DENIED
+            }
+        }
+
+        if (settings.overrideDateModified) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                val modifiedValues = ContentValues().apply {
+                    put(MediaStore.Images.Media.DATE_MODIFIED, timestampSec)
+                }
+                try {
+                    contentResolver.update(targetUri, modifiedValues, null, null)
+                } catch (e: SecurityException) {
+                    Log.w(TAG, "updateImageInPlace: DATE_MODIFIED SecurityException for ${sanitizeUri(targetUri)}", e)
+                    return InPlaceUpdateOutcome.PERMISSION_DENIED
+                } catch (e: Exception) {
+                    Log.w(TAG, "updateImageInPlace: MediaStore DATE_MODIFIED update failed for ${sanitizeUri(targetUri)}", e)
+                }
+
+                if (!isTimestampUpdated(uriResolver.queryDateModifiedOrNull(targetUri), timestampSec)) {
+                    touchFileAndScan(targetUri, timestampMillis, mimeType)
+                }
+            } else {
+                touchFileAndScan(targetUri, timestampMillis, mimeType)
+            }
+
+            val actualModified = uriResolver.queryDateModifiedOrNull(targetUri)
+            if (!isTimestampUpdated(actualModified, timestampSec)) {
+                Log.w(
+                    TAG,
+                    "updateImageInPlace: DATE_MODIFIED not updated in MediaStore (actual=$actualModified, expected=$timestampSec) for ${sanitizeUri(targetUri)}"
+                )
+                return InPlaceUpdateOutcome.FAILED
+            }
+            updatedAny = true
+        }
+
+        // Update DATE_TAKEN after MediaScanner rescan so scanning does not overwrite it on PNG/WebP
+        if (settings.overrideDateTaken) {
+            val dateTakenValues = ContentValues().apply {
                 put(MediaStore.Images.Media.DATE_TAKEN, timestampMillis)
             }
-        }
-
-        var permissionDenied = false
-
-        // 1. Try MediaStore contentResolver update
-        try {
-            val rows = contentResolver.update(targetUri, values, null, null)
-            if (rows > 0) {
-                if (settings.overrideExif && isExifEligible(mimeType, displayName)) {
-                    tryUpdateExif(targetUri, timestampMillis)
+            try {
+                val rows = contentResolver.update(targetUri, dateTakenValues, null, null)
+                if (rows > 0) {
+                    updatedAny = true
                 }
-                return InPlaceUpdateOutcome.SUCCESS
+            } catch (e: SecurityException) {
+                Log.w(TAG, "updateImageInPlace: DATE_TAKEN SecurityException for ${sanitizeUri(targetUri)}", e)
+                return InPlaceUpdateOutcome.PERMISSION_DENIED
+            } catch (e: Exception) {
+                Log.w(TAG, "updateImageInPlace: DATE_TAKEN update failed for ${sanitizeUri(targetUri)}", e)
             }
-        } catch (e: SecurityException) {
-            permissionDenied = true
-            Log.w(TAG, "updateImageInPlace: SecurityException for ${sanitizeUri(targetUri)}", e)
-        } catch (e: Exception) {
-            Log.w(TAG, "updateImageInPlace: MediaStore update failed for ${sanitizeUri(targetUri)}", e)
         }
 
-        // 2. Fallback to direct File API timestamp modification (for legacy storage / reinstalled app files)
+        val exifSkippedAsIneligible = !settings.overrideDateModified &&
+            !settings.overrideDateTaken &&
+            settings.overrideExif &&
+            !isExifEligible(mimeType, displayName)
+
+        return if (updatedAny || exifSkippedAsIneligible) {
+            InPlaceUpdateOutcome.SUCCESS
+        } else {
+            InPlaceUpdateOutcome.FAILED
+        }
+    }
+
+    private suspend fun touchFileAndScan(targetUri: Uri, timestampMillis: Long, mimeType: String) {
         try {
-            val filePath: String? = queryFilePath(targetUri)
+            val filePath = queryFilePath(targetUri)
             if (!filePath.isNullOrBlank()) {
                 val file = File(filePath)
-                if (file.exists() && file.canWrite()) {
-                    val touched = file.setLastModified(timestampMillis)
-                    if (touched) {
-                        try {
-                            contentResolver.update(targetUri, values, null, null)
-                        } catch (e: Exception) {
-                            Log.w(TAG, "updateImageInPlace: MediaStore refresh after touch failed for ${sanitizeUri(targetUri)}", e)
-                        }
-                        if (settings.overrideExif && isExifEligible(mimeType, displayName)) {
-                            tryUpdateExif(targetUri, timestampMillis)
-                        }
-                        return InPlaceUpdateOutcome.SUCCESS
+                if (file.exists() && file.setLastModified(timestampMillis)) {
+                    scanFileAndAwait(filePath, mimeType)
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "touchFileAndScan: Failed for ${sanitizeUri(targetUri)}", e)
+        }
+    }
+
+    private suspend fun scanFileAndAwait(filePath: String, mimeType: String?) {
+        withTimeoutOrNull(MEDIA_SCAN_TIMEOUT_MS) {
+            suspendCancellableCoroutine<Unit> { cont ->
+                MediaScannerConnection.scanFile(
+                    context.applicationContext,
+                    arrayOf(filePath),
+                    mimeType?.let { arrayOf(it) }
+                ) { _, _ ->
+                    if (cont.isActive) {
+                        cont.resume(Unit)
                     }
                 }
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "updateImageInPlace: File fallback failed for ${sanitizeUri(targetUri)}", e)
         }
-
-        return if (permissionDenied) InPlaceUpdateOutcome.PERMISSION_DENIED else InPlaceUpdateOutcome.FAILED
     }
 
     private fun insertImageToAlbum(
@@ -406,9 +474,9 @@ class MediaRepository(
         }
     }
 
-    private fun tryUpdateExif(uri: Uri, timestampMillis: Long) {
+    private fun tryUpdateExif(uri: Uri, timestampMillis: Long): Boolean {
         val targetUri = toMediaStoreUri(uri) ?: uri
-        try {
+        return try {
             contentResolver.openFileDescriptor(targetUri, "rw")?.use { pfd ->
                 val exif = ExifInterface(pfd.fileDescriptor)
                 val dateFormat = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US)
@@ -417,9 +485,13 @@ class MediaRepository(
                 exif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, dateString)
                 exif.setAttribute(ExifInterface.TAG_DATETIME_DIGITIZED, dateString)
                 exif.saveAttributes()
-            }
+                true
+            } ?: false
+        } catch (e: SecurityException) {
+            throw e
         } catch (_: Exception) {
             // Ignore if EXIF write is unsupported on this stream
+            false
         }
     }
 
@@ -608,6 +680,14 @@ class MediaRepository(
     }
 
     companion object {
+        private const val MEDIA_SCAN_TIMEOUT_MS = 3_000L
+
+        internal fun isTimestampUpdated(
+            actualSec: Long?,
+            expectedSec: Long,
+            toleranceSec: Long = 2L
+        ): Boolean = actualSec != null && actualSec >= expectedSec - toleranceSec
+
         internal fun buildTempDisplayName(originalName: String, timestampMillis: Long): String {
             val dotIdx = originalName.lastIndexOf('.')
             val tmpSuffix = "_pictotop_tmp_$timestampMillis"

@@ -137,7 +137,7 @@ class MediaUriResolver(private val context: Context) {
         return lastSegment?.substringAfterLast(':')?.substringAfterLast('/')
     }
 
-    fun queryDateModified(uri: Uri): Long {
+    fun queryDateModifiedOrNull(uri: Uri): Long? {
         try {
             contentResolver.query(uri, arrayOf(MediaStore.Images.Media.DATE_MODIFIED), null, null, null)?.use { cursor ->
                 if (cursor.moveToFirst() && !cursor.isNull(0)) {
@@ -145,7 +145,11 @@ class MediaUriResolver(private val context: Context) {
                 }
             }
         } catch (_: Exception) {}
-        return System.currentTimeMillis() / 1000L
+        return null
+    }
+
+    fun queryDateModified(uri: Uri): Long {
+        return queryDateModifiedOrNull(uri) ?: (System.currentTimeMillis() / 1000L)
     }
 
     fun queryFileSize(uri: Uri): Long {
