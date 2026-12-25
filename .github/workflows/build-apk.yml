@@ -1,38 +1,59 @@
-name: Build Android APK
+name: Release Android APK
 
 on:
   push:
-    branches: [ master, main ]
-  pull_request:
-    branches: [ master, main ]
-  workflow_dispatch:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: write
 
 jobs:
-  build:
-    name: Build Debug APK
+  release:
+    if: github.event.created && !github.event.deleted
     runs-on: ubuntu-latest
+    env:
+      APK: PicToTop-${{ github.ref_name }}.apk
+      ORG_GRADLE_PROJECT_releaseTag: ${{ github.ref_name }}
 
     steps:
-      - name: Checkout Source Code
-        uses: actions/checkout@v4
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@v4
         with:
-          distribution: 'temurin'
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
           java-version: '17'
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v3
-        with:
-          gradle-version: '8.13'
+      - uses: gradle/actions/setup-gradle@v3
 
       - name: Build Debug APK
-        run: gradle assembleDebug --stacktrace
+        run: |
+          ./gradlew :app:assembleDebug --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk "$APK"
 
-      - name: Upload APK Artifact
-        uses: actions/upload-artifact@v4
+      # Keep the APK available even if unit tests fail.
+      - uses: actions/upload-artifact@v4
         with:
-          name: PicToTop-Debug-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: PicToTop-${{ github.ref_name }}
+          path: ${{ env.APK }}
+          if-no-files-found: error
           retention-days: 30
+
+      - name: Run unit tests
+        run: ./gradlew :app:testDebugUnitTest --stacktrace
+
+      - name: Collect commit subjects
+        shell: bash
+        run: |
+          previous=$(git tag --merged HEAD --sort=-version:refname |
+            awk -v current="$GITHUB_REF_NAME" '$0 != current && /^v[0-9]+\.[0-9]+\.[0-9]+$/ {print; exit}')
+          git log --format='- %s' "${previous:+$previous..}HEAD" > release-notes.md
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "$APK" --verify-tag \
+            --title "PicToTop $GITHUB_REF_NAME" --notes-file release-notes.md

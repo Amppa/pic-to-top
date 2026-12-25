@@ -12,8 +12,19 @@ android {
         applicationId = "com.pictotop"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        val tag = providers.gradleProperty("releaseTag").orNull
+        if (tag == null) {
+            versionCode = 1
+            versionName = "1.0.0"
+        } else {
+            val match = Regex("""v(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})""")
+                .matchEntire(tag) ?: error("Expected vMAJOR.MINOR.PATCH with minor and patch below 1000")
+            val (major, minor, patch) = match.destructured
+            val code = major.toLong() * 1_000_000 + minor.toInt() * 1_000 + patch.toInt()
+            require(code in 1..Int.MAX_VALUE.toLong()) { "Invalid versionCode for $tag" }
+            versionCode = code.toInt()
+            versionName = tag.removePrefix("v")
+        }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

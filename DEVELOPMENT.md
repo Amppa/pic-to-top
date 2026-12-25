@@ -167,17 +167,20 @@ pic-to-top/
 
 ### Build via Command Line (or Android Studio)
 ```bash
-gradle assembleDebug
+./gradlew assembleDebug
 ```
 Output location:
 `app/build/outputs/apk/debug/app-debug.apk`
 
 ### Run Unit Tests
 ```bash
-gradle testDebugUnitTest
+./gradlew testDebugUnitTest
 ```
 Note: On Windows, keep the project in an ASCII-only path if running `testDebugUnitTest` via Gradle's forked `TestWorker`.
 
 ### Cloud Build (GitHub Actions)
-Triggered automatically on pushes to `master`/`main` or manually via the GitHub Actions tab.
-Artifacts are stored under `PicToTop-Debug-APK`.
+Only pushing a new version tag such as `v1.2.3` starts a build. Tag the commit that contains the release workflow. The Gradle Wrapper uses the project's JetBrains JDK 21 daemon settings. On Windows use `.\gradlew.bat`.
+
+The tag sets `versionName` and `versionCode` (major × 1,000,000 + minor × 1,000 + patch). Use decimal components without leading zeros, minor and patch below 1000, and a positive code within the signed 32-bit range. Untagged local builds retain the default version.
+
+Actions uploads the debug APK for 30 days before running unit tests. Only passing runs publish a GitHub Release with the APK and commit subjects since the highest previous reachable version tag.
