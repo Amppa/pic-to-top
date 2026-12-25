@@ -39,10 +39,9 @@ Ever wanted to reply with a meme on **Bilibili**, **WeChat**, or social media, b
 
 You don't need Android Studio or any coding tools to install PicToTop!
 
-1. Head over to the **Actions** tab of this repository on GitHub.
-2. Click on the latest workflow run under **"Build Android APK"**.
-3. Under the **Artifacts** section, download **`PicToTop-Debug-APK`**.
-4. Unzip the downloaded file and install `app-debug.apk` directly on your Android phone!
+Open [Releases](https://github.com/Amppa/pic-to-top/releases), choose a version, and download its `PicToTop-vX.Y.Z.apk` attachment.
+
+These APKs use temporary debug signing keys. Android may require uninstalling a previous build before installing another version. Uninstalling clears app settings.
 
 ---
 
